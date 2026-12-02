@@ -1,8 +1,7 @@
 import type { ChapterMeta } from './types';
 
 /**
- * Campaign chapters for TUNNEL SPLIT v2.
- * Step 2B implements CH.01–CH.03 (15 stages); Step 2C will append CH.04–CH.06 (30 stages total).
+ * Full 6-chapter campaign for TUNNEL SPLIT v2 (6 chapters × 5 stages = 30 stages).
  */
 export const CHAPTERS: readonly ChapterMeta[] = [
   {
@@ -34,5 +33,35 @@ export const CHAPTERS: readonly ChapterMeta[] = [
     description:
       '位相シフター（π / +π/2）で明暗ポートを入れ替え、2マス空洞（L=2）を +π/2 で共鳴チューニングする位相パズルに挑みます。',
     unlockRule: { prevChapterId: 'ch2', minCleared: 3 },
+  },
+  {
+    id: 'ch4',
+    index: 4,
+    code: 'CH.04',
+    enTitle: 'ENERGY SHIFT & SPECTRUM',
+    jaTitle: 'エネルギー遷移＆波長フィルタ',
+    description:
+      'エネルギーシフター（E1↔E2）で標準障壁を 100% 突破し、L=2 高障壁共鳴・高障壁の減衰反射・異エネルギー非干渉加算を操ります。',
+    unlockRule: { prevChapterId: 'ch3', minCleared: 3 },
+  },
+  {
+    id: 'ch5',
+    index: 5,
+    code: 'CH.05',
+    enTitle: 'INTENSITY GATE & OBSERVER',
+    jaTitle: '強度ゲート＆量子観測',
+    description:
+      '高閾値強度ゲートと量子観測器による非干渉化（経路タグ）を使い分け、エネルギー保存と干渉制御の両立を探ります。',
+    unlockRule: { prevChapterId: 'ch4', minCleared: 3 },
+  },
+  {
+    id: 'ch6',
+    index: 6,
+    code: 'CH.06',
+    enTitle: 'MASTER OPTICAL BENCH',
+    jaTitle: '総合光学ベンチ',
+    description:
+      'すべての量子ギミック（障壁・共鳴・位相・エネルギー遷移・強度ゲート・量子観測）を統合する最終光学ベンチ 5 連戦です。',
+    unlockRule: { prevChapterId: 'ch5', minCleared: 3 },
   },
 ];
