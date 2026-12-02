@@ -150,6 +150,8 @@ export const CH03_STAGES: readonly StageDefinition[] = [
         { kind: 'high_barrier', x: 6, y: 0 },
         { kind: 'high_barrier', x: 2, y: 1 },
         { kind: 'high_barrier', x: 2, y: 4 },
+        { kind: 'wall', x: 7, y: 6 },
+        { kind: 'wall', x: 9, y: 6 },
         { kind: 'dark_detector', id: 'DARK1', x: 10, y: 5, maxIntensity: 0.05 },
         { kind: 'detector', id: 'D1', x: 8, y: 6, targetIntensity: 0.95 },
       ],

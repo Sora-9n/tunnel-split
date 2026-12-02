@@ -306,7 +306,7 @@ export function App() {
   }, [placedPieces, stage.board]);
 
   const handleToggleSimulate = useCallback(() => {
-    if (playbackState === 'running') {
+    if (playbackState !== 'idle') {
       stopSimulation();
     } else {
       launchSimulation();
@@ -558,11 +558,6 @@ export function App() {
                 ? `PAR CLEAR! (${piecesUsed} / ${cur.stage.par})`
                 : `STAGE ${cur.stage.id} CLEAR!`,
               'success',
-            );
-          } else {
-            showToast(
-              '未達成の検出器があります — 配置を調整して再発射してください',
-              'warn',
             );
           }
         }
@@ -985,6 +980,7 @@ export function App() {
     : false;
 
   const isSimulating = playbackState === 'running';
+  const isWaveActive = playbackState !== 'idle';
   const currentProgress = persistedState.stages[stage.id];
 
   return (
@@ -1051,7 +1047,7 @@ export function App() {
           selectedTool={selectedTool}
           remainingInventory={remainingInventory}
           placedCount={placedPieces.length}
-          isSimulating={isSimulating}
+          isSimulating={isWaveActive}
           onSelectTool={(tool) => {
             soundRef.current?.unlock();
             soundRef.current?.playSelect();
@@ -1062,7 +1058,7 @@ export function App() {
 
         <MobileActionBar
           selectedPiece={selectedPiece}
-          isSimulating={isSimulating}
+          isSimulating={isWaveActive}
           onRotateSelected={handleRotateSelected}
           onRemoveSelected={handleRemoveSelected}
           onToggleSimulate={handleToggleSimulate}

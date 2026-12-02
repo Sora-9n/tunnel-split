@@ -343,3 +343,76 @@ describe('v2 featured physics authenticity across all 6 chapters (CH.01–CH.06)
     expect(dark30.every((d) => d.satisfied)).toBe(true);
   });
 });
+
+describe('anti-cheat regression guards (Stages 07, 10, 15)', () => {
+  it('Stage 07 blocks 2-direction direct sum into D1 and pre-barrier bypass', () => {
+    const s07 = getStageById('07')!;
+
+    // Reported cheat: 2 mirrors feeding 25% from North (J2->J4) + 25% from West (C4->J4) directly into D1
+    const twoDirCheese = solveBoard(s07.board, [
+      { x: 9, y: 1, kind: 'mirror_backslash' },
+      { x: 2, y: 3, kind: 'mirror_slash' },
+    ]);
+    expect(twoDirCheese.allDetectorsSatisfied).toBe(false);
+
+    // Secondary cheat: routing Emitter 1 around barrier (3,1) via (2,1)->(2,3) at 100%
+    const preBarrierBypass = solveBoard(s07.board, [
+      { x: 2, y: 1, kind: 'mirror_backslash' },
+      { x: 2, y: 3, kind: 'mirror_backslash' },
+    ]);
+    expect(preBarrierBypass.allDetectorsSatisfied).toBe(false);
+  });
+
+  it('Stage 10 blocks right-only resonance shortcut and chute/cavity bypasses', () => {
+    const s10 = getStageById('10')!;
+
+    // Reported 2-piece cheat: resonating right barrier directly + mirroring straight into D1
+    const rightResonanceCheat = solveBoard(s10.board, [
+      { x: 10, y: 5, kind: 'barrier_plate_h' },
+      { x: 7, y: 6, kind: 'mirror_backslash' },
+    ]);
+    expect(rightResonanceCheat.allDetectorsSatisfied).toBe(false);
+
+    // 1-piece right-only mirror (only delivers 25% through barrier (9,6), below 45% target)
+    const rightOnlySingle = solveBoard(s10.board, [
+      { x: 7, y: 6, kind: 'mirror_backslash' },
+    ]);
+    expect(rightOnlySingle.allDetectorsSatisfied).toBe(false);
+
+    // Right emitter chute bypasses via row y=2 or row y=5
+    expect(
+      solveBoard(s10.board, [
+        { x: 10, y: 2, kind: 'mirror_slash' },
+        { x: 7, y: 2, kind: 'mirror_backslash' },
+      ]).allDetectorsSatisfied,
+    ).toBe(false);
+    expect(
+      solveBoard(s10.board, [
+        { x: 10, y: 5, kind: 'mirror_slash' },
+        { x: 7, y: 5, kind: 'mirror_backslash' },
+      ]).allDetectorsSatisfied,
+    ).toBe(false);
+
+    // Left-only L=1 cavity bypass attempt across barrier (6,4)
+    expect(
+      solveBoard(s10.board, [
+        { x: 1, y: 1, kind: 'barrier_plate_h' },
+        { x: 4, y: 4, kind: 'barrier_plate_v' },
+        { x: 7, y: 4, kind: 'mirror_slash' },
+      ]).allDetectorsSatisfied,
+    ).toBe(false);
+  });
+
+  it('Stage 15 blocks 3-piece 2-direction direct sum into D1 (I7)', () => {
+    const s15 = getStageById('15')!;
+
+    // Reported 3-piece cheat: feed 50% from North (I1->I7) + 50% from West (C7->I7) directly into D1
+    const twoDirCheese = solveBoard(s15.board, [
+      { x: 4, y: 0, kind: 'phase_half_pi' },
+      { x: 2, y: 2, kind: 'phase_half_pi' },
+      { x: 2, y: 6, kind: 'mirror_backslash' },
+    ]);
+    expect(twoDirCheese.allDetectorsSatisfied).toBe(false);
+  });
+});
+
