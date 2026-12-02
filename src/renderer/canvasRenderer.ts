@@ -548,24 +548,37 @@ export class TunnelSplitRenderer {
     const drawForPlate = (
       x: number,
       y: number,
-      kind: 'res_v' | 'res_h',
+      kind: 'barrier_plate_v' | 'barrier_plate_h',
       isPreview: boolean,
     ): void => {
-      const dirs: readonly Dir[] = kind === 'res_v' ? ['E', 'W'] : ['N', 'S'];
+      const dirs: readonly Dir[] = kind === 'barrier_plate_v' ? ['E', 'W'] : ['N', 'S'];
+      // Ensure preview plate is present in the gridView for checkResonance
+      const effectiveGrid: ResonanceGridView = isPreview
+        ? {
+            ...gridView,
+            pieces: new Map([
+              ...gridView.pieces.entries(),
+              [cellKey(x, y), { x, y, kind }],
+            ]),
+          }
+        : gridView;
+
       for (const dir of dirs) {
-        const res = checkResonance(gridView, x, y, dir, kind);
-        if (res.valid) {
-          drawResonanceGuide(
-            ctx,
-            this.cellCenter(x, y),
-            this.cellCenter(res.gapCoord.x, res.gapCoord.y),
-            this.cellCenter(res.barrierCoord.x, res.barrierCoord.y),
-            res.orientation,
-            metrics.cellSize,
-            isPreview,
-            nowMs,
-            state.reducedMotion,
-          );
+        const res = checkResonance(effectiveGrid, x, y, dir, 1);
+        if (res.valid && res.cavityCoords.length > 0) {
+          for (const cavCoord of res.cavityCoords) {
+            drawResonanceGuide(
+              ctx,
+              this.cellCenter(x, y),
+              this.cellCenter(cavCoord.x, cavCoord.y),
+              this.cellCenter(res.barrierCoord.x, res.barrierCoord.y),
+              res.orientation,
+              metrics.cellSize,
+              isPreview,
+              nowMs,
+              state.reducedMotion,
+            );
+          }
         }
       }
     };
@@ -578,7 +591,7 @@ export class TunnelSplitRenderer {
       if (key === dragOriginKey) {
         continue;
       }
-      if (piece.kind === 'res_v' || piece.kind === 'res_h') {
+      if (piece.kind === 'barrier_plate_v' || piece.kind === 'barrier_plate_h') {
         drawForPlate(piece.x, piece.y, piece.kind, false);
       }
     }
@@ -587,7 +600,8 @@ export class TunnelSplitRenderer {
       state.dragPreview &&
       state.dragPreview.hoverCell &&
       state.dragPreview.valid &&
-      (state.dragPreview.kind === 'res_v' || state.dragPreview.kind === 'res_h')
+      (state.dragPreview.kind === 'barrier_plate_v' ||
+        state.dragPreview.kind === 'barrier_plate_h')
     ) {
       drawForPlate(
         state.dragPreview.hoverCell.x,
@@ -599,7 +613,8 @@ export class TunnelSplitRenderer {
       !state.dragPreview &&
       state.hoverPreview &&
       state.hoverPreview.valid &&
-      (state.hoverPreview.kind === 'res_v' || state.hoverPreview.kind === 'res_h')
+      (state.hoverPreview.kind === 'barrier_plate_v' ||
+        state.hoverPreview.kind === 'barrier_plate_h')
     ) {
       drawForPlate(
         state.hoverPreview.x,
@@ -1093,7 +1108,11 @@ export class TunnelSplitRenderer {
     }
 
     for (const cell of fixedCells.values()) {
-      if (cell.kind === 'wall' || cell.kind === 'thick_barrier') {
+      if (
+        cell.kind === 'wall' ||
+        cell.kind === 'barrier' ||
+        cell.kind === 'high_barrier'
+      ) {
         continue;
       }
       const center = this.cellCenter(cell.x, cell.y);

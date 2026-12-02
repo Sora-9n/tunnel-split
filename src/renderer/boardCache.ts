@@ -114,14 +114,18 @@ export class BoardStaticCache {
     ctx.fillStyle = benchGlow;
     ctx.fillRect(originX, originY, boardWidth, boardHeight);
 
-    // 3. Collect static walls and thick barriers
+    // 3. Collect static walls and potential barriers
     const staticCells: PlacedFixedCell[] = [];
     const occupiedStatic = new Set<string>();
     for (const cell of board.cells) {
       if (!isInBounds(cell.x, cell.y, cols, rows)) {
         continue;
       }
-      if (cell.kind === 'wall' || cell.kind === 'thick_barrier') {
+      if (
+        cell.kind === 'wall' ||
+        cell.kind === 'barrier' ||
+        cell.kind === 'high_barrier'
+      ) {
         staticCells.push(cell);
         occupiedStatic.add(`${cell.x},${cell.y}`);
       }
@@ -161,14 +165,16 @@ export class BoardStaticCache {
     }
     ctx.restore();
 
-    // 5. Static walls and crystalline thick barriers
+    // 5. Static walls and crystalline potential barriers
     for (const cell of staticCells) {
       const x = originX + cell.x * cellSize;
       const y = originY + cell.y * cellSize;
       if (cell.kind === 'wall') {
         this.drawSolidWall(ctx, x, y, cellSize);
-      } else if (cell.kind === 'thick_barrier') {
-        this.drawThickBarrier(ctx, x, y, cellSize);
+      } else if (cell.kind === 'barrier') {
+        this.drawPotentialBarrier(ctx, x, y, cellSize, 'standard');
+      } else if (cell.kind === 'high_barrier') {
+        this.drawPotentialBarrier(ctx, x, y, cellSize, 'high');
       }
     }
 
@@ -250,11 +256,12 @@ export class BoardStaticCache {
     ctx.restore();
   }
 
-  private drawThickBarrier(
+  private drawPotentialBarrier(
     ctx: CanvasRenderingContext2D,
     x: number,
     y: number,
     size: number,
+    tier: 'standard' | 'high',
   ): void {
     const pad = Math.max(1.5, Math.round(size * 0.045));
     const rx = x + pad;
@@ -264,11 +271,16 @@ export class BoardStaticCache {
 
     ctx.save();
 
-    // Deep crystalline sapphire-slate slab
     const grad = ctx.createLinearGradient(rx, ry, rx + rw, ry + rh);
-    grad.addColorStop(0, '#22334F');
-    grad.addColorStop(0.5, PALETTE.thickBarrier);
-    grad.addColorStop(1, '#121B2D');
+    if (tier === 'high') {
+      grad.addColorStop(0, '#22334F');
+      grad.addColorStop(0.5, PALETTE.thickBarrier);
+      grad.addColorStop(1, '#121B2D');
+    } else {
+      grad.addColorStop(0, 'rgba(34, 211, 238, 0.16)');
+      grad.addColorStop(0.5, 'rgba(25, 36, 56, 0.72)');
+      grad.addColorStop(1, 'rgba(18, 27, 45, 0.85)');
+    }
     ctx.fillStyle = grad;
     ctx.fillRect(rx, ry, rw, rh);
 
@@ -277,7 +289,6 @@ export class BoardStaticCache {
     ctx.rect(rx + 1, ry + 1, Math.max(1, rw - 2), Math.max(1, rh - 2));
     ctx.clip();
 
-    // Translucent refractive diagonal facet sheen
     const sheen = ctx.createLinearGradient(rx, ry, rx + rw, ry + rh * 0.7);
     sheen.addColorStop(0, 'rgba(34, 211, 238, 0.16)');
     sheen.addColorStop(0.45, 'rgba(34, 211, 238, 0.02)');
@@ -286,10 +297,9 @@ export class BoardStaticCache {
     ctx.fillStyle = sheen;
     ctx.fillRect(rx, ry, rw, rh);
 
-    // Glowing crystal vertical striations
     ctx.strokeStyle = PALETTE.thickBarrierCrystal;
     ctx.lineWidth = Math.max(1, size * 0.018);
-    const lineCount = 5;
+    const lineCount = tier === 'high' ? 5 : 3;
     ctx.beginPath();
     for (let i = 1; i <= lineCount; i++) {
       const lx = rx + (rw * i) / (lineCount + 1);
@@ -298,7 +308,6 @@ export class BoardStaticCache {
     }
     ctx.stroke();
 
-    // Subtle horizontal quantum lattice hairline
     ctx.strokeStyle = 'rgba(34, 211, 238, 0.18)';
     ctx.lineWidth = 0.75;
     ctx.beginPath();
@@ -307,11 +316,12 @@ export class BoardStaticCache {
     ctx.stroke();
     ctx.restore();
 
-    // Amber-gold resonant-capable outer border (#F59E0B) with soft glow
+    const borderColor = tier === 'high' ? PALETTE.thickBarrierBorder : PALETTE.accent;
     const borderWidth = Math.max(1.6, size * 0.038);
-    ctx.shadowColor = 'rgba(245, 158, 11, 0.45)';
+    ctx.shadowColor =
+      tier === 'high' ? 'rgba(245, 158, 11, 0.45)' : 'rgba(34, 211, 238, 0.4)';
     ctx.shadowBlur = 6;
-    ctx.strokeStyle = PALETTE.thickBarrierBorder;
+    ctx.strokeStyle = borderColor;
     ctx.lineWidth = borderWidth;
     ctx.strokeRect(
       rx + borderWidth * 0.5,

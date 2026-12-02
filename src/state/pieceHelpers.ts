@@ -15,8 +15,9 @@ import {
 export const INVENTORY_ORDER: readonly InventoryKind[] = [
   'mirror',
   'splitter',
-  'resonance',
+  'barrier_plate',
   'phase_shifter',
+  'energy_shifter',
   'observer',
 ];
 
@@ -38,23 +39,30 @@ export const TOOL_META: Readonly<Record<InventoryKind, ToolMeta>> = {
   },
   splitter: {
     kind: 'splitter',
-    jaLabel: 'トンネル鏡',
-    enCode: 'SPLITTER',
+    jaLabel: 'ハーフミラー',
+    enCode: '50:50 HM',
     shortDesc: '波を50:50に透過・反射し合波干渉を生む',
     rotatable: true,
   },
-  resonance: {
-    kind: 'resonance',
-    jaLabel: '共鳴プレート',
-    enCode: 'RESONATOR',
-    shortDesc: '厚壁の1マス前で定在波を作り100%透過',
+  barrier_plate: {
+    kind: 'barrier_plate',
+    jaLabel: '障壁プレート',
+    enCode: 'BARRIER',
+    shortDesc: '単体では減衰透過、対向障壁と共鳴条件で100%透過',
     rotatable: true,
   },
   phase_shifter: {
     kind: 'phase_shifter',
     jaLabel: '位相シフター',
-    enCode: 'PHASE π',
-    shortDesc: '通過する波の位相を π 反転させる',
+    enCode: 'PHASE π/½',
+    shortDesc: '通過する波の位相を π または +π/2 シフト（回転切替）',
+    rotatable: true,
+  },
+  energy_shifter: {
+    kind: 'energy_shifter',
+    jaLabel: 'エネルギーシフター',
+    enCode: 'E1 ↔ E2',
+    shortDesc: '通過する波のエネルギー準位を E1 ↔ E2 へ切り替える',
     rotatable: false,
   },
   observer: {
@@ -72,10 +80,12 @@ export function defaultPieceKindForTool(tool: InventoryKind): PieceKind {
       return 'mirror_slash';
     case 'splitter':
       return 'splitter_slash';
-    case 'resonance':
-      return 'res_v';
+    case 'barrier_plate':
+      return 'barrier_plate_v';
     case 'phase_shifter':
-      return 'phase_shifter';
+      return 'phase_pi';
+    case 'energy_shifter':
+      return 'energy_shifter';
     case 'observer':
       return 'observer';
   }
@@ -91,11 +101,15 @@ export function rotatePieceKind(kind: PieceKind): PieceKind | null {
       return 'splitter_backslash';
     case 'splitter_backslash':
       return 'splitter_slash';
-    case 'res_v':
-      return 'res_h';
-    case 'res_h':
-      return 'res_v';
-    case 'phase_shifter':
+    case 'barrier_plate_v':
+      return 'barrier_plate_h';
+    case 'barrier_plate_h':
+      return 'barrier_plate_v';
+    case 'phase_pi':
+      return 'phase_half_pi';
+    case 'phase_half_pi':
+      return 'phase_pi';
+    case 'energy_shifter':
     case 'observer':
       return null;
   }
@@ -112,8 +126,9 @@ export function getRemainingInventory(
   const remaining: Record<InventoryKind, number> = {
     mirror: stage.inventory.mirror ?? 0,
     splitter: stage.inventory.splitter ?? 0,
-    resonance: stage.inventory.resonance ?? 0,
+    barrier_plate: stage.inventory.barrier_plate ?? 0,
     phase_shifter: stage.inventory.phase_shifter ?? 0,
+    energy_shifter: stage.inventory.energy_shifter ?? 0,
     observer: stage.inventory.observer ?? 0,
   };
 

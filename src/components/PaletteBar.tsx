@@ -66,7 +66,7 @@ function ToolIcon({ kind }: { readonly kind: InventoryKind }) {
           <circle cx="14" cy="14" r="2.4" fill="#22D3EE" />
         </svg>
       );
-    case 'resonance':
+    case 'barrier_plate':
       return (
         <svg
           className="ts-tool-svg"
@@ -119,6 +119,27 @@ function ToolIcon({ kind }: { readonly kind: InventoryKind }) {
             strokeWidth="1.8"
             strokeLinecap="round"
             strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case 'energy_shifter':
+      return (
+        <svg
+          className="ts-tool-svg"
+          viewBox="0 0 28 28"
+          width="24"
+          height="24"
+          fill="none"
+          aria-hidden="true"
+        >
+          <polygon
+            points="14,3.5 24.5,14 14,24.5 3.5,14"
+            stroke="#A78BFA"
+            strokeWidth="1.9"
+          />
+          <path
+            d="M15 8.5L10.5 15h4l-1.5 4.5L17.5 13h-4L15 8.5z"
+            fill="#E9D5FF"
           />
         </svg>
       );

@@ -9,7 +9,7 @@ import {
   type PlacedPiece,
 } from '../../src/engine';
 
-describe('mirrors, tunnel mirrors, and quantum interference', () => {
+describe('mirrors, half mirrors, and quantum interference', () => {
   it('propagates straight across the default 11x7 board and satisfies detector', () => {
     const board: BoardConfig = {
       cells: [
@@ -27,22 +27,30 @@ describe('mirrors, tunnel mirrors, and quantum interference', () => {
     expect(res.truncatedByMaxTicks).toBe(false);
   });
 
-  it('blocks waves hitting solid wall or unresonated thick barrier', () => {
+  it('blocks waves hitting solid wall and reflects E1 100% off a single high barrier', () => {
     const board: BoardConfig = {
       cells: [
         { kind: 'emitter', x: 0, y: 1, dir: 'E' },
         { kind: 'wall', x: 3, y: 1 },
         { kind: 'detector', id: 'd_wall', x: 6, y: 1, targetIntensity: 0.5 },
         { kind: 'emitter', x: 0, y: 4, dir: 'E' },
-        { kind: 'thick_barrier', x: 3, y: 4 },
-        { kind: 'detector', id: 'd_thick', x: 6, y: 4, targetIntensity: 0.5 },
+        { kind: 'high_barrier', x: 3, y: 4 },
+        { kind: 'detector', id: 'd_high', x: 6, y: 4, targetIntensity: 0.5 },
       ],
     };
 
     const res = solveBoard(board);
     expect(res.detectors['d_wall']?.receivedIntensity).toBe(0);
-    expect(res.detectors['d_thick']?.receivedIntensity).toBe(0);
+    expect(res.detectors['d_high']?.receivedIntensity).toBe(0);
     expect(res.allDetectorsSatisfied).toBe(false);
+    // Reflected E1 wave travels W back to emitter and is cleanly absorbed (no truncation)
+    expect(res.truncatedByMaxTicks).toBe(false);
+    const reflected = res.segments.find(
+      (s) => s.from.x === 3 && s.from.y === 4 && s.dir === 'W',
+    );
+    expect(reflected).toBeDefined();
+    expect(reflected?.intensity).toBeCloseTo(1, 10);
+    expect(reflected?.amp.re).toBeCloseTo(-1, 10);
   });
 
   it('reflects 100% on normal mirrors with exact π phase inversion (-re, -im)', () => {
@@ -72,7 +80,7 @@ describe('mirrors, tunnel mirrors, and quantum interference', () => {
     expect(afterFirstMirror?.amp.im).toBeCloseTo(0, 10);
   });
 
-  it('splits 50:50 on tunnel mirror with amp/√2 transmit and i*amp/√2 reflect', () => {
+  it('splits 50:50 on half mirror with amp/√2 transmit and i*amp/√2 reflect', () => {
     const board: BoardConfig = {
       cells: [
         { kind: 'emitter', x: 1, y: 3, dir: 'E' },

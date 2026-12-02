@@ -1,4 +1,5 @@
 import type { Complex } from './complex';
+import type { EnergyLevel } from './constants';
 
 export type Dir = 'N' | 'E' | 'S' | 'W';
 
@@ -16,8 +17,14 @@ export type CoherenceTag = string;
 
 export type FixedCell =
   | { readonly kind: 'wall' }
-  | { readonly kind: 'thick_barrier' }
-  | { readonly kind: 'emitter'; readonly dir: Dir; readonly amp?: Complex }
+  | { readonly kind: 'barrier' }
+  | { readonly kind: 'high_barrier' }
+  | {
+      readonly kind: 'emitter';
+      readonly dir: Dir;
+      readonly amp?: Complex;
+      readonly energy?: EnergyLevel;
+    }
   | { readonly kind: 'detector'; readonly id: string; readonly targetIntensity: number }
   | { readonly kind: 'dark_detector'; readonly id: string; readonly maxIntensity?: number }
   | {
@@ -33,9 +40,11 @@ export type PieceKind =
   | 'mirror_backslash'
   | 'splitter_slash'
   | 'splitter_backslash'
-  | 'res_v'
-  | 'res_h'
-  | 'phase_shifter'
+  | 'barrier_plate_v'
+  | 'barrier_plate_h'
+  | 'phase_pi'
+  | 'phase_half_pi'
+  | 'energy_shifter'
   | 'observer';
 
 export interface PlacedPiece extends Coord {
@@ -62,6 +71,7 @@ export interface WaveSegment {
   readonly tick: number;
   readonly amp: Complex;
   readonly intensity: number;
+  readonly energy: EnergyLevel;
   readonly tag: CoherenceTag;
   readonly kind: SegmentKind;
 }
@@ -71,9 +81,11 @@ export interface StandingWaveEvent extends Coord {
   readonly tick: number;
   readonly amp: Complex;
   readonly intensity: number;
+  readonly energy: EnergyLevel;
   readonly tag: CoherenceTag;
   readonly plateCoord: Coord;
   readonly barrierCoord: Coord;
+  readonly cavityLength: number;
 }
 
 export type InterferenceKind = 'constructive' | 'destructive' | 'partial';
@@ -81,6 +93,7 @@ export type InterferenceKind = 'constructive' | 'destructive' | 'partial';
 export interface InterferenceEvent extends Coord {
   readonly dir: Dir;
   readonly tick: number;
+  readonly energy: EnergyLevel;
   readonly tag: CoherenceTag;
   readonly kind: InterferenceKind;
   readonly inputIntensities: readonly number[];
@@ -103,11 +116,19 @@ export interface ObserverEvent extends Coord {
   readonly intensity: number;
 }
 
+export interface EnergyShiftEvent extends Coord {
+  readonly tick: number;
+  readonly fromEnergy: EnergyLevel;
+  readonly toEnergy: EnergyLevel;
+  readonly intensity: number;
+}
+
 export interface DetectorHit {
   readonly tick: number;
   readonly dir: Dir;
   readonly amp: Complex;
   readonly intensity: number;
+  readonly energy: EnergyLevel;
   readonly tag: CoherenceTag;
 }
 
@@ -128,6 +149,7 @@ export interface SolveResult {
   readonly interferenceEvents: readonly InterferenceEvent[];
   readonly gateEvents: readonly GateEvent[];
   readonly observerEvents: readonly ObserverEvent[];
+  readonly energyShiftEvents: readonly EnergyShiftEvent[];
   readonly detectors: Readonly<Record<string, DetectorResult>>;
   readonly allDetectorsSatisfied: boolean;
   readonly ticksSimulated: number;
@@ -150,8 +172,21 @@ export function isInBounds(x: number, y: number, cols: number, rows: number): bo
   return x >= 0 && x < cols && y >= 0 && y < rows;
 }
 
+export function oppositeDir(dir: Dir): Dir {
+  switch (dir) {
+    case 'N':
+      return 'S';
+    case 'S':
+      return 'N';
+    case 'E':
+      return 'W';
+    case 'W':
+      return 'E';
+  }
+}
+
 /**
- * Reflect a beam direction off a 45-degree mirror or tunnel mirror.
+ * Reflect a beam direction off a 45-degree mirror or half mirror.
  * Screen coordinates: +x is East, +y is South.
  * - `/` (slash): E <-> N, W <-> S
  * - `\` (backslash): E <-> S, W <-> N

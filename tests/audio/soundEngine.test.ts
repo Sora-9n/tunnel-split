@@ -389,14 +389,14 @@ describe('SoundEngine', () => {
         rows: 5,
         cells: [
           { kind: 'emitter', x: 0, y: 2, dir: 'E' },
-          { kind: 'thick_barrier', x: 4, y: 2 },
+          { kind: 'high_barrier', x: 4, y: 2 },
           { kind: 'intensity_gate', x: 5, y: 2, threshold: 0.5 },
           { kind: 'detector', id: 'detA', x: 7, y: 2, targetIntensity: 0.5 },
         ],
         fixedPieces: [{ kind: 'observer', x: 1, y: 2 }],
       };
       const placedPieces: PlacedPiece[] = [
-        { kind: 'res_v', x: 2, y: 2 },
+        { kind: 'barrier_plate_v', x: 2, y: 2 },
         { kind: 'mirror_slash', x: 6, y: 1 },
         { kind: 'splitter_backslash', x: 6, y: 3 },
       ];
@@ -412,6 +412,7 @@ describe('SoundEngine', () => {
             tick: 2,
             amp: { re: 1, im: 0 },
             intensity: 1,
+            energy: 1,
             tag: '',
             kind: 'normal',
           },
@@ -422,6 +423,7 @@ describe('SoundEngine', () => {
             tick: 3,
             amp: { re: 0.707, im: 0 },
             intensity: 0.5,
+            energy: 1,
             tag: '',
             kind: 'normal',
           },
@@ -434,6 +436,8 @@ describe('SoundEngine', () => {
             tick: 2,
             amp: { re: 1, im: 0 },
             intensity: 1,
+            energy: 1,
+            cavityLength: 1,
             tag: '',
             plateCoord: { x: 2, y: 2 },
             barrierCoord: { x: 4, y: 2 },
@@ -445,6 +449,7 @@ describe('SoundEngine', () => {
             y: 1,
             dir: 'E',
             tick: 3,
+            energy: 1,
             tag: '',
             kind: 'constructive',
             inputIntensities: [0.5, 0.5],
@@ -456,6 +461,7 @@ describe('SoundEngine', () => {
             y: 3,
             dir: 'E',
             tick: 4,
+            energy: 1,
             tag: '',
             kind: 'destructive',
             inputIntensities: [0.5, 0.5],
@@ -478,6 +484,7 @@ describe('SoundEngine', () => {
             intensity: 1,
           },
         ],
+        energyShiftEvents: [],
         detectors: {
           detA: {
             id: 'detA',
@@ -493,6 +500,7 @@ describe('SoundEngine', () => {
                 dir: 'E',
                 amp: { re: 1, im: 0 },
                 intensity: 1,
+                energy: 1,
                 tag: 'obs:1,2',
               },
             ],

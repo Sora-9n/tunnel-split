@@ -3,26 +3,39 @@ import {
   COMPLEX_ONE,
   COMPLEX_ZERO,
   complexIntensity,
+  mulIComplex,
   negateComplex,
+  rotatePhaseComplex,
+  scaleComplex,
   tunnelReflectAmp,
   tunnelTransmitAmp,
   type Complex,
 } from './complex';
 import {
+  BARRIER_REFLECT_AMP,
+  BARRIER_TRANSMIT_AMP,
   COHERENT_TAG,
   DEFAULT_DARK_MAX_INTENSITY,
+  DEFAULT_ENERGY,
   DEFAULT_INTENSITY_GATE_THRESHOLD,
   FLOAT_EPS,
   GRID_COLS,
   GRID_ROWS,
   INTENSITY_CUTOFF,
   MAX_TICKS,
+  type EnergyLevel,
 } from './constants';
-import { checkResonance, type ResonanceGridView } from './resonance';
+import {
+  checkResonance,
+  getPerpendicularBarrierTier,
+  type BarrierTier,
+  type ResonanceGridView,
+} from './resonance';
 import {
   cellKey,
   DIR_DELTA,
   isInBounds,
+  oppositeDir,
   reflectDir,
   type BoardConfig,
   type CoherenceTag,
@@ -30,6 +43,7 @@ import {
   type DetectorHit,
   type DetectorResult,
   type Dir,
+  type EnergyShiftEvent,
   type GateEvent,
   type InterferenceEvent,
   type InterferenceKind,
@@ -47,6 +61,7 @@ interface WavePacket {
   readonly y: number;
   readonly dir: Dir;
   readonly amp: Complex;
+  readonly energy: EnergyLevel;
   readonly tag: CoherenceTag;
   readonly justEmitted: boolean;
   readonly tunneledIntoBarrier: boolean;
@@ -58,6 +73,7 @@ interface RawSegment {
   readonly dir: Dir;
   readonly tick: number;
   readonly amp: Complex;
+  readonly energy: EnergyLevel;
   readonly tag: CoherenceTag;
   readonly kind: SegmentKind;
 }
@@ -91,17 +107,23 @@ function classifyInterference(
 }
 
 /**
- * Pure, deterministic tick-based quantum wave-packet solver.
+ * Pure, deterministic tick-based quantum wave-packet solver (v2).
  *
- * Implements prototype physics rules:
+ * Physics rules:
+ * - Energy states E1 (k1 = π/2) and E2 (k2 = 3π/4); distinct energies add incoherently (|A_E1|^2 + |A_E2|^2)
  * - Normal mirror (`/` `\`): 100% reflection with phase π inversion (-re, -im)
- * - Tunnel mirror (`/` `\`): transmit amp/√2, reflect i*amp/√2
- * - Resonance plate (`res_v` / `res_h`): perpendicular + 1-tile empty gap + thick_barrier
- *   -> 1-tick 100% transmission to thick_barrier (2 tiles ahead) + standing wave in gap; else block
- * - Phase shifter: 100% transmission with phase π inversion (-re, -im)
+ * - Half mirror (`/` `\`): transmit amp/√2, reflect i*amp/√2
+ * - Phase shifter: `phase_pi` (-re, -im) and `phase_half_pi` (-im, +re)
+ * - Energy shifter: toggles E1 <-> E2 at 100% transmission
+ * - Unified potential barriers (`barrier` / `high_barrier` / `barrier_plate_v` / `barrier_plate_h`):
+ *   - First checks double-barrier resonance over L ∈ {1, 2, 3} via Φ = 2*k_E*L + 2*ΣΔφ_cavity + π (mod 2π).
+ *     If Φ ≡ 0 (mod 2π), 100% resonant transmission (0% reflection) + standing waves across all L cavity cells.
+ *   - Otherwise applies single-barrier tunneling/reflection conserving T + R = 1:
+ *     - Standard barrier (`barrier` / `barrier_plate_*`): E1 -> 25% T + 75% R(-amp); E2 -> 100% T
+ *     - High barrier (`high_barrier`): E1 -> 0% T + 100% R(-amp); E2 -> 25% T + 75% R(-amp)
+ * - Reflected waves returning into an emitter housing are absorbed cleanly.
  * - Intensity gate: fixed threshold gate opening iff simultaneous total intensity >= threshold
  * - Quantum observer: tags wave with unique observer path ID so distinct tags add incoherently
- *   (|A1|^2 + |A2|^2) without breaking resonance tunneling
  */
 export function solveBoard(
   board: BoardConfig,
@@ -130,6 +152,7 @@ export function solveBoard(
           y: cell.y,
           dir: cell.dir,
           amp: initialAmp,
+          energy: cell.energy ?? DEFAULT_ENERGY,
           tag: COHERENT_TAG,
           justEmitted: true,
           tunneledIntoBarrier: false,
@@ -169,7 +192,6 @@ export function solveBoard(
       continue;
     }
     const key = cellKey(piece.x, piece.y);
-    // Do not overwrite fixed board structures or fixed pieces.
     if (!fixedCells.has(key) && !pieces.has(key)) {
       pieces.set(key, piece);
     }
@@ -182,6 +204,7 @@ export function solveBoard(
   const interferenceEvents: InterferenceEvent[] = [];
   const gateEvents: GateEvent[] = [];
   const observerEvents: ObserverEvent[] = [];
+  const energyShiftEvents: EnergyShiftEvent[] = [];
   const activatedCavities = new Set<string>();
 
   let frontier = initialFrontier;
@@ -235,6 +258,7 @@ export function solveBoard(
       toY: number,
       dir: Dir,
       amp: Complex,
+      energy: EnergyLevel,
       tag: CoherenceTag,
       kind: SegmentKind,
       tunneledIntoBarrier: boolean,
@@ -248,6 +272,7 @@ export function solveBoard(
         dir,
         tick,
         amp,
+        energy,
         tag,
         kind,
       });
@@ -256,6 +281,7 @@ export function solveBoard(
         y: toY,
         dir,
         amp,
+        energy,
         tag,
         justEmitted: false,
         tunneledIntoBarrier,
@@ -267,17 +293,117 @@ export function solveBoard(
       y: number,
       dir: Dir,
       amp: Complex,
+      energy: EnergyLevel,
       tag: CoherenceTag,
     ): void => {
       const d = DIR_DELTA[dir];
-      emitStep(x, y, x + d.x, y + d.y, dir, amp, tag, 'normal', false);
+      emitStep(x, y, x + d.x, y + d.y, dir, amp, energy, tag, 'normal', false);
+    };
+
+    const handleBarrierInteraction = (
+      x: number,
+      y: number,
+      dir: Dir,
+      amp: Complex,
+      energy: EnergyLevel,
+      tag: CoherenceTag,
+      tier: BarrierTier,
+    ): void => {
+      // First check double-barrier round-trip phase resonance across L ∈ {1, 2, 3}.
+      const res = checkResonance(gridView, x, y, dir, energy);
+      if (res.valid) {
+        const outAmp = rotatePhaseComplex(amp, res.singlePassPhaseDelta);
+        const intensity = complexIntensity(amp);
+        for (const cavCoord of res.cavityCoords) {
+          standingWaves.push({
+            x: cavCoord.x,
+            y: cavCoord.y,
+            orientation: res.orientation,
+            tick,
+            amp,
+            intensity,
+            energy,
+            tag,
+            plateCoord: { x, y },
+            barrierCoord: res.barrierCoord,
+            cavityLength: res.cavityLength,
+          });
+        }
+        activatedCavities.add(
+          `${x},${y}->${res.barrierCoord.x},${res.barrierCoord.y}`,
+        );
+        emitStep(
+          x,
+          y,
+          res.barrierCoord.x,
+          res.barrierCoord.y,
+          dir,
+          outAmp,
+          energy,
+          tag,
+          'tunnel',
+          true,
+        );
+        return;
+      }
+
+      // Non-resonant fallback: apply single-barrier tunneling + reflection (T + R = 1).
+      const revDir = oppositeDir(dir);
+      if (tier === 'standard') {
+        if (energy === 2) {
+          // E2 > V -> 100% transmission, 0% reflection
+          emitNormalStep(x, y, dir, amp, energy, tag);
+        } else {
+          // E1 -> 25% T (0.5 * amp) + 75% R (√0.75 * -amp)
+          emitNormalStep(
+            x,
+            y,
+            dir,
+            scaleComplex(amp, BARRIER_TRANSMIT_AMP),
+            energy,
+            tag,
+          );
+          emitNormalStep(
+            x,
+            y,
+            revDir,
+            scaleComplex(negateComplex(amp), BARRIER_REFLECT_AMP),
+            energy,
+            tag,
+          );
+        }
+      } else {
+        // High barrier (`high_barrier`)
+        if (energy === 1) {
+          // E1 -> 0% T + 100% R (-amp)
+          emitNormalStep(x, y, revDir, negateComplex(amp), energy, tag);
+        } else {
+          // E2 -> 25% T (0.5 * amp) + 75% R (√0.75 * -amp)
+          emitNormalStep(
+            x,
+            y,
+            dir,
+            scaleComplex(amp, BARRIER_TRANSMIT_AMP),
+            energy,
+            tag,
+          );
+          emitNormalStep(
+            x,
+            y,
+            revDir,
+            scaleComplex(negateComplex(amp), BARRIER_REFLECT_AMP),
+            energy,
+            tag,
+          );
+        }
+      }
     };
 
     for (const packet of frontier) {
-      const { x, y, dir, amp, tag } = packet;
+      const { x, y, dir, amp, energy, tag } = packet;
 
       if (packet.justEmitted || packet.tunneledIntoBarrier) {
-        emitNormalStep(x, y, dir, amp, tag);
+        emitNormalStep(x, y, dir, amp, energy, tag);
         continue;
       }
 
@@ -287,9 +413,14 @@ export function solveBoard(
       if (fixed) {
         switch (fixed.kind) {
           case 'wall':
-          case 'thick_barrier':
           case 'emitter':
-            // Solid housing / wall / unresonated thick barrier blocks the wave.
+            // Solid wall or emitter housing absorbs incoming / reflected waves cleanly.
+            continue;
+          case 'barrier':
+            handleBarrierInteraction(x, y, dir, amp, energy, tag, 'standard');
+            continue;
+          case 'high_barrier':
+            handleBarrierInteraction(x, y, dir, amp, energy, tag, 'high');
             continue;
           case 'detector':
           case 'dark_detector': {
@@ -302,6 +433,7 @@ export function solveBoard(
                 dir,
                 amp,
                 intensity: hitIntensity,
+                energy,
                 tag,
               });
             }
@@ -311,7 +443,7 @@ export function solveBoard(
             const dirAllowed =
               !fixed.allowedDirs || fixed.allowedDirs.includes(dir);
             if (dirAllowed && gateOpenStatus.get(key) === true) {
-              emitNormalStep(x, y, dir, amp, tag);
+              emitNormalStep(x, y, dir, amp, energy, tag);
             }
             continue;
           }
@@ -320,69 +452,63 @@ export function solveBoard(
 
       const piece = pieces.get(key);
       if (!piece) {
-        emitNormalStep(x, y, dir, amp, tag);
+        emitNormalStep(x, y, dir, amp, energy, tag);
         continue;
       }
 
       switch (piece.kind) {
         case 'mirror_slash': {
           const nextDir = reflectDir(dir, 'slash');
-          emitNormalStep(x, y, nextDir, negateComplex(amp), tag);
+          emitNormalStep(x, y, nextDir, negateComplex(amp), energy, tag);
           break;
         }
         case 'mirror_backslash': {
           const nextDir = reflectDir(dir, 'backslash');
-          emitNormalStep(x, y, nextDir, negateComplex(amp), tag);
+          emitNormalStep(x, y, nextDir, negateComplex(amp), energy, tag);
           break;
         }
         case 'splitter_slash': {
           const reflectD = reflectDir(dir, 'slash');
-          emitNormalStep(x, y, dir, tunnelTransmitAmp(amp), tag);
-          emitNormalStep(x, y, reflectD, tunnelReflectAmp(amp), tag);
+          emitNormalStep(x, y, dir, tunnelTransmitAmp(amp), energy, tag);
+          emitNormalStep(x, y, reflectD, tunnelReflectAmp(amp), energy, tag);
           break;
         }
         case 'splitter_backslash': {
           const reflectD = reflectDir(dir, 'backslash');
-          emitNormalStep(x, y, dir, tunnelTransmitAmp(amp), tag);
-          emitNormalStep(x, y, reflectD, tunnelReflectAmp(amp), tag);
+          emitNormalStep(x, y, dir, tunnelTransmitAmp(amp), energy, tag);
+          emitNormalStep(x, y, reflectD, tunnelReflectAmp(amp), energy, tag);
           break;
         }
-        case 'res_v':
-        case 'res_h': {
-          const res = checkResonance(gridView, x, y, dir, piece.kind);
-          if (res.valid) {
-            const intensity = complexIntensity(amp);
-            standingWaves.push({
-              x: res.gapCoord.x,
-              y: res.gapCoord.y,
-              orientation: res.orientation,
-              tick,
-              amp,
-              intensity,
-              tag,
-              plateCoord: { x, y },
-              barrierCoord: res.barrierCoord,
-            });
-            activatedCavities.add(
-              `${x},${y}->${res.barrierCoord.x},${res.barrierCoord.y}`,
-            );
-            emitStep(
-              x,
-              y,
-              res.barrierCoord.x,
-              res.barrierCoord.y,
-              dir,
-              amp,
-              tag,
-              'tunnel',
-              true,
-            );
+        case 'barrier_plate_v':
+        case 'barrier_plate_h': {
+          const tier = getPerpendicularBarrierTier(gridView, x, y, dir);
+          if (tier !== null) {
+            handleBarrierInteraction(x, y, dir, amp, energy, tag, tier);
+          } else {
+            // Parallel incidence passes straight past a thin barrier plate.
+            emitNormalStep(x, y, dir, amp, energy, tag);
           }
-          // If resonance condition fails, wave is blocked.
           break;
         }
-        case 'phase_shifter': {
-          emitNormalStep(x, y, dir, negateComplex(amp), tag);
+        case 'phase_pi': {
+          emitNormalStep(x, y, dir, negateComplex(amp), energy, tag);
+          break;
+        }
+        case 'phase_half_pi': {
+          emitNormalStep(x, y, dir, mulIComplex(amp), energy, tag);
+          break;
+        }
+        case 'energy_shifter': {
+          const nextEnergy: EnergyLevel = energy === 1 ? 2 : 1;
+          energyShiftEvents.push({
+            x,
+            y,
+            tick,
+            fromEnergy: energy,
+            toEnergy: nextEnergy,
+            intensity: complexIntensity(amp),
+          });
+          emitNormalStep(x, y, dir, amp, nextEnergy, tag);
           break;
         }
         case 'observer': {
@@ -397,16 +523,16 @@ export function solveBoard(
             outputTag: nextTag,
             intensity: complexIntensity(amp),
           });
-          emitNormalStep(x, y, dir, amp, nextTag);
+          emitNormalStep(x, y, dir, amp, energy, nextTag);
           break;
         }
       }
     }
 
-    // 3. Merge overlapping segments on this tick by (from, to, dir, tag, kind).
+    // 3. Merge overlapping segments on this tick by (from, to, dir, energy, tag, kind).
     const segmentGroups = new Map<string, { base: RawSegment; amp: Complex }>();
     for (const seg of rawSegments) {
-      const segKey = `${seg.from.x},${seg.from.y}->${seg.to.x},${seg.to.y}|${seg.dir}|${seg.tag}|${seg.kind}`;
+      const segKey = `${seg.from.x},${seg.from.y}->${seg.to.x},${seg.to.y}|${seg.dir}|E${seg.energy}|${seg.tag}|${seg.kind}`;
       const existing = segmentGroups.get(segKey);
       if (existing) {
         existing.amp = addComplex(existing.amp, seg.amp);
@@ -424,13 +550,14 @@ export function solveBoard(
           tick: base.tick,
           amp,
           intensity,
+          energy: base.energy,
           tag: base.tag,
           kind: base.kind,
         });
       }
     }
 
-    // 4. Merge next-tick wave packets by (x, y, dir, tag, tunneledIntoBarrier).
+    // 4. Merge next-tick wave packets by (x, y, dir, energy, tag, tunneledIntoBarrier).
     const packetGroups = new Map<
       string,
       {
@@ -441,7 +568,7 @@ export function solveBoard(
     >();
 
     for (const cand of nextCandidates) {
-      const pKey = `${cand.x},${cand.y}|${cand.dir}|${cand.tag}|${cand.tunneledIntoBarrier ? 1 : 0}`;
+      const pKey = `${cand.x},${cand.y}|${cand.dir}|E${cand.energy}|${cand.tag}|${cand.tunneledIntoBarrier ? 1 : 0}`;
       const existing = packetGroups.get(pKey);
       if (existing) {
         existing.sumAmp = addComplex(existing.sumAmp, cand.amp);
@@ -464,6 +591,7 @@ export function solveBoard(
           y: group.sample.y,
           dir: group.sample.dir,
           tick: tick + 1,
+          energy: group.sample.energy,
           tag: group.sample.tag,
           kind: classifyInterference(group.inputIntensities, outIntensity),
           inputIntensities: group.inputIntensities,
@@ -478,6 +606,7 @@ export function solveBoard(
           y: group.sample.y,
           dir: group.sample.dir,
           amp: group.sumAmp,
+          energy: group.sample.energy,
           tag: group.sample.tag,
           justEmitted: false,
           tunneledIntoBarrier: group.sample.tunneledIntoBarrier,
@@ -501,6 +630,7 @@ export function solveBoard(
         dir: packet.dir,
         amp: packet.amp,
         intensity: hitIntensity,
+        energy: packet.energy,
         tag: packet.tag,
       });
     } else {
@@ -540,6 +670,7 @@ export function solveBoard(
     interferenceEvents,
     gateEvents,
     observerEvents,
+    energyShiftEvents,
     detectors,
     allDetectorsSatisfied,
     ticksSimulated,

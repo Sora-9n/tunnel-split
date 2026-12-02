@@ -734,14 +734,20 @@ export function drawPiece(
     case 'splitter_backslash':
       drawTunnelMirror(ctx, cx, cy, cellSize, 'backslash');
       break;
-    case 'res_v':
+    case 'barrier_plate_v':
       drawResonancePlate(ctx, cx, cy, cellSize, 'v');
       break;
-    case 'res_h':
+    case 'barrier_plate_h':
       drawResonancePlate(ctx, cx, cy, cellSize, 'h');
       break;
-    case 'phase_shifter':
-      drawPhaseShifter(ctx, cx, cy, cellSize);
+    case 'phase_pi':
+      drawPhaseShifter(ctx, cx, cy, cellSize, 'pi');
+      break;
+    case 'phase_half_pi':
+      drawPhaseShifter(ctx, cx, cy, cellSize, 'half_pi');
+      break;
+    case 'energy_shifter':
+      drawEnergyShifter(ctx, cx, cy, cellSize);
       break;
     case 'observer':
       drawObserver(ctx, cx, cy, cellSize, observerTriggered, observerPulse, nowMs, reducedMotion);
@@ -870,7 +876,7 @@ function drawTunnelMirror(
 }
 
 /**
- * Resonance plate ('res_v' / 'res_h'): glowing twin amber-gold & neon-cyan resonant rails.
+ * Barrier plate ('barrier_plate_v' / 'barrier_plate_h'): glowing twin amber-gold & neon-cyan resonant rails.
  */
 function drawResonancePlate(
   ctx: CanvasRenderingContext2D,
@@ -933,6 +939,7 @@ function drawPhaseShifter(
   cx: number,
   cy: number,
   s: number,
+  mode: 'pi' | 'half_pi',
 ): void {
   const half = s * 0.31;
   const chamfer = s * 0.095;
@@ -951,32 +958,77 @@ function drawPhaseShifter(
   ctx.lineTo(-half, -half + chamfer);
   ctx.closePath();
 
+  const accentEnd = mode === 'pi' ? PALETTE.magenta : PALETTE.emerald;
   const crystalGrad = ctx.createLinearGradient(-half, -half, half, half);
   crystalGrad.addColorStop(0, 'rgba(34, 211, 238, 0.28)');
   crystalGrad.addColorStop(0.5, 'rgba(15, 23, 42, 0.85)');
-  crystalGrad.addColorStop(1, 'rgba(244, 63, 94, 0.34)');
+  crystalGrad.addColorStop(
+    1,
+    mode === 'pi' ? 'rgba(244, 63, 94, 0.34)' : 'rgba(52, 211, 153, 0.34)',
+  );
   ctx.fillStyle = crystalGrad;
   ctx.fill();
 
   const strokeGrad = ctx.createLinearGradient(-half, -half, half, half);
   strokeGrad.addColorStop(0, PALETTE.accent);
-  strokeGrad.addColorStop(1, PALETTE.magenta);
-  ctx.shadowColor = 'rgba(244, 63, 94, 0.45)';
+  strokeGrad.addColorStop(1, accentEnd);
+  ctx.shadowColor = accentEnd;
   ctx.shadowBlur = 7;
   ctx.strokeStyle = strokeGrad;
   ctx.lineWidth = Math.max(1.6, s * 0.032);
   ctx.stroke();
   ctx.shadowBlur = 0;
 
-  // Luminous π glyph
-  const fontSize = Math.max(12, Math.min(24, Math.round(s * 0.36)));
-  ctx.fillStyle = '#FCE7F3';
-  ctx.shadowColor = PALETTE.magenta;
+  const isHalf = mode === 'half_pi';
+  const fontSize = Math.max(
+    isHalf ? 9 : 12,
+    Math.min(isHalf ? 15 : 24, Math.round(s * (isHalf ? 0.23 : 0.36))),
+  );
+  ctx.fillStyle = isHalf ? '#D1FAE5' : '#FCE7F3';
+  ctx.shadowColor = accentEnd;
   ctx.shadowBlur = 6;
-  ctx.font = `700 ${fontSize}px Georgia, 'Times New Roman', serif`;
+  ctx.font = isHalf
+    ? `700 ${fontSize}px ${FONT_STACK}`
+    : `700 ${fontSize}px Georgia, 'Times New Roman', serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('π', 0, 1);
+  ctx.fillText(isHalf ? 'π/2' : 'π', 0, 1);
+
+  ctx.restore();
+}
+
+function drawEnergyShifter(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  s: number,
+): void {
+  const r = s * 0.32;
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  ctx.beginPath();
+  ctx.moveTo(0, -r);
+  ctx.lineTo(r, 0);
+  ctx.lineTo(0, r);
+  ctx.lineTo(-r, 0);
+  ctx.closePath();
+
+  ctx.fillStyle = 'rgba(167, 139, 250, 0.18)';
+  ctx.fill();
+  ctx.shadowColor = PALETTE.violet;
+  ctx.shadowBlur = 8;
+  ctx.strokeStyle = PALETTE.violet;
+  ctx.lineWidth = Math.max(1.6, s * 0.032);
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  const fontSize = Math.max(9, Math.min(15, Math.round(s * 0.24)));
+  ctx.fillStyle = '#F3E8FF';
+  ctx.font = `700 ${fontSize}px ${FONT_STACK}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('E', 0, 0.5);
 
   ctx.restore();
 }

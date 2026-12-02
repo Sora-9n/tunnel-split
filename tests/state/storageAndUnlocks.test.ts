@@ -211,22 +211,27 @@ describe('pieceHelpers', () => {
   it('maps default tools and rotates rotatable pieces properly', () => {
     expect(defaultPieceKindForTool('mirror')).toBe('mirror_slash');
     expect(defaultPieceKindForTool('splitter')).toBe('splitter_slash');
-    expect(defaultPieceKindForTool('resonance')).toBe('res_v');
-    expect(defaultPieceKindForTool('phase_shifter')).toBe('phase_shifter');
+    expect(defaultPieceKindForTool('barrier_plate')).toBe('barrier_plate_v');
+    expect(defaultPieceKindForTool('phase_shifter')).toBe('phase_pi');
+    expect(defaultPieceKindForTool('energy_shifter')).toBe('energy_shifter');
     expect(defaultPieceKindForTool('observer')).toBe('observer');
 
     expect(rotatePieceKind('mirror_slash')).toBe('mirror_backslash');
     expect(rotatePieceKind('mirror_backslash')).toBe('mirror_slash');
     expect(rotatePieceKind('splitter_slash')).toBe('splitter_backslash');
     expect(rotatePieceKind('splitter_backslash')).toBe('splitter_slash');
-    expect(rotatePieceKind('res_v')).toBe('res_h');
-    expect(rotatePieceKind('res_h')).toBe('res_v');
-    expect(rotatePieceKind('phase_shifter')).toBeNull();
+    expect(rotatePieceKind('barrier_plate_v')).toBe('barrier_plate_h');
+    expect(rotatePieceKind('barrier_plate_h')).toBe('barrier_plate_v');
+    expect(rotatePieceKind('phase_pi')).toBe('phase_half_pi');
+    expect(rotatePieceKind('phase_half_pi')).toBe('phase_pi');
+    expect(rotatePieceKind('energy_shifter')).toBeNull();
     expect(rotatePieceKind('observer')).toBeNull();
 
     expect(isRotatablePiece('mirror_slash')).toBe(true);
-    expect(isRotatablePiece('res_h')).toBe(true);
-    expect(isRotatablePiece('phase_shifter')).toBe(false);
+    expect(isRotatablePiece('barrier_plate_h')).toBe(true);
+    expect(isRotatablePiece('phase_pi')).toBe(true);
+    expect(isRotatablePiece('phase_half_pi')).toBe(true);
+    expect(isRotatablePiece('energy_shifter')).toBe(false);
     expect(isRotatablePiece('observer')).toBe(false);
   });
 
@@ -243,8 +248,9 @@ describe('pieceHelpers', () => {
     expect(remaining).toEqual({
       mirror: 1,
       splitter: 0,
-      resonance: 0,
+      barrier_plate: 0,
       phase_shifter: 0,
+      energy_shifter: 0,
       observer: 0,
     });
 

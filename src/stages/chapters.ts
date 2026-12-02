@@ -16,7 +16,7 @@ export const CHAPTERS: readonly ChapterMeta[] = [
     code: 'CH.02',
     enTitle: 'INTERFERENCE',
     jaTitle: '分岐と干渉',
-    description: 'トンネル鏡による波動分裂と、マッハ・ツェンダー干渉計の強め合い・打ち消し合いを操ります。',
+    description: 'ハーフミラーによる波動分裂と、マッハ・ツェンダー干渉計の強め合い・打ち消し合いを操ります。',
     unlockRule: { prevChapterId: 'ch1', minCleared: 2 },
   },
   {

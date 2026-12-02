@@ -669,8 +669,8 @@ export function App() {
         return;
       }
 
-      // Numeric keys 1..5 select available tools in palette order
-      if (!mod && key >= '1' && key <= '5') {
+      // Numeric keys 1..6 select available tools in palette order
+      if (!mod && key >= '1' && key <= '6') {
         const available = INVENTORY_ORDER.filter(
           (k) => (stage.inventory[k] ?? 0) > 0,
         );

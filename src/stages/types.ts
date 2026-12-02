@@ -3,15 +3,16 @@ import type { BoardConfig, PieceKind, PlacedPiece } from '../engine';
 export type ChapterId = 'ch1' | 'ch2' | 'ch3' | 'ch4' | 'ch5';
 
 /**
- * Player-facing inventory tool categories.
+ * Player-facing inventory tool categories (v2).
  * Rotatable optical elements share a single inventory slot so players can freely
- * toggle orientation without micromanaging slash/backslash or v/h counts.
+ * toggle orientation or phase mode (π <-> π/2).
  */
 export type InventoryKind =
   | 'mirror'
   | 'splitter'
-  | 'resonance'
+  | 'barrier_plate'
   | 'phase_shifter'
+  | 'energy_shifter'
   | 'observer';
 
 export type Inventory = Readonly<Partial<Record<InventoryKind, number>>>;
@@ -54,11 +55,14 @@ export function pieceKindToInventoryKind(kind: PieceKind): InventoryKind {
     case 'splitter_slash':
     case 'splitter_backslash':
       return 'splitter';
-    case 'res_v':
-    case 'res_h':
-      return 'resonance';
-    case 'phase_shifter':
+    case 'barrier_plate_v':
+    case 'barrier_plate_h':
+      return 'barrier_plate';
+    case 'phase_pi':
+    case 'phase_half_pi':
       return 'phase_shifter';
+    case 'energy_shifter':
+      return 'energy_shifter';
     case 'observer':
       return 'observer';
   }

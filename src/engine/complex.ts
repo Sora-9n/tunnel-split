@@ -16,7 +16,7 @@ export function addComplex(a: Complex, b: Complex): Complex {
   return { re: a.re + b.re, im: a.im + b.im };
 }
 
-/** Phase π inversion: amp -> (-re, -im). Used by normal mirrors and phase shifters. */
+/** Phase π inversion: amp -> (-re, -im). Used by normal mirrors, phase_pi, and barrier reflection. */
 export function negateComplex(a: Complex): Complex {
   return { re: -a.re, im: -a.im };
 }
@@ -30,12 +30,45 @@ export function mulIComplex(a: Complex): Complex {
   return { re: -a.im, im: a.re };
 }
 
-/** Tunnel mirror transmitted amplitude: amp / √2 (no phase change). */
+/** Rotate complex amplitude by deltaRad, snapping exact π/2 multiples cleanly. */
+export function rotatePhaseComplex(a: Complex, deltaRad: number): Complex {
+  const twoPi = Math.PI * 2;
+  let norm = deltaRad % twoPi;
+  if (norm < 0) {
+    norm += twoPi;
+  }
+  const quarter = Math.PI * 0.5;
+  const idx = Math.round(norm / quarter) % 4;
+  const snapped = idx * quarter;
+  const diff = Math.min(Math.abs(norm - snapped), twoPi - Math.abs(norm - snapped));
+
+  if (diff < 1e-9) {
+    switch (idx) {
+      case 0:
+        return a;
+      case 1:
+        return mulIComplex(a);
+      case 2:
+        return negateComplex(a);
+      default:
+        return { re: a.im, im: -a.re };
+    }
+  }
+
+  const c = Math.cos(deltaRad);
+  const s = Math.sin(deltaRad);
+  return {
+    re: a.re * c - a.im * s,
+    im: a.re * s + a.im * c,
+  };
+}
+
+/** Half mirror transmitted amplitude: amp / √2 (no phase change). */
 export function tunnelTransmitAmp(a: Complex): Complex {
   return { re: a.re * INV_SQRT2, im: a.im * INV_SQRT2 };
 }
 
-/** Tunnel mirror reflected amplitude: i * amp / √2 = (-im / √2, +re / √2). */
+/** Half mirror reflected amplitude: i * amp / √2 = (-im / √2, +re / √2). */
 export function tunnelReflectAmp(a: Complex): Complex {
   return { re: -a.im * INV_SQRT2, im: a.re * INV_SQRT2 };
 }
