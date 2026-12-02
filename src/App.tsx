@@ -579,6 +579,9 @@ export function App() {
         hoverPreview: hoverPreviewRef.current,
         dragPreview: dragPreviewRef.current,
         reducedMotion: cur.reducedMotion,
+        hasEnergyShifter:
+          (cur.stage.inventory.energy_shifter ?? 0) > 0 ||
+          (cur.stage.board.fixedPieces?.some((p) => p.kind === 'energy_shifter') ?? false),
       };
 
       renderer.render(renderState, nowMs);

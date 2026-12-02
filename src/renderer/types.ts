@@ -27,6 +27,7 @@ export interface RenderState {
   readonly hoverPreview: HoverPreview | null;
   readonly dragPreview: DragPreview | null;
   readonly reducedMotion: boolean;
+  readonly hasEnergyShifter?: boolean;
 }
 
 /** Internal computed geometry for mapping board grid coordinates to CSS canvas pixels. */

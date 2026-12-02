@@ -5,6 +5,7 @@ import {
   DEFAULT_DARK_MAX_INTENSITY,
   FLOAT_EPS,
   type DetectorHit,
+  type EnergyLevel,
   type PlacedFixedCell,
   type SolveResult,
 } from '../engine';
@@ -42,29 +43,43 @@ interface WaveformSample {
   readonly hasMeasurement: boolean;
   readonly phaseRad: number;
   readonly isDecoherent: boolean;
+  readonly energy: EnergyLevel;
+  readonly mixedEnergy: boolean;
   readonly reducedMotion: boolean;
 }
 
-function derivePhaseInfo(
+function deriveWaveInfo(
   hits: readonly DetectorHit[],
   currentTick: number | undefined,
   isSimulating: boolean,
-): { phaseRad: number; isDecoherent: boolean } {
+): {
+  phaseRad: number;
+  isDecoherent: boolean;
+  energy: EnergyLevel;
+  mixedEnergy: boolean;
+} {
   const activeHits =
     isSimulating && currentTick !== undefined
       ? hits.filter((h) => h.tick <= currentTick + FLOAT_EPS)
       : hits;
 
   if (activeHits.length === 0) {
-    return { phaseRad: 0, isDecoherent: false };
+    return { phaseRad: 0, isDecoherent: false, energy: 1, mixedEnergy: false };
   }
 
   let hasDecoherent = false;
   let sumRe = 0;
   let sumIm = 0;
+  let e1Intensity = 0;
+  let e2Intensity = 0;
   let strongest: DetectorHit = activeHits[0]!;
 
   for (const h of activeHits) {
+    if (h.energy === 2) {
+      e2Intensity += h.intensity;
+    } else {
+      e1Intensity += h.intensity;
+    }
     if (h.tag !== COHERENT_TAG) {
       hasDecoherent = true;
     } else {
@@ -76,14 +91,17 @@ function derivePhaseInfo(
     }
   }
 
+  const mixedEnergy = e1Intensity > FLOAT_EPS && e2Intensity > FLOAT_EPS;
+  const energy: EnergyLevel = e2Intensity > e1Intensity + FLOAT_EPS ? 2 : 1;
+
   if (hasDecoherent) {
-    return { phaseRad: complexPhase(strongest.amp), isDecoherent: true };
+    return { phaseRad: complexPhase(strongest.amp), isDecoherent: true, energy, mixedEnergy };
   }
   const magSq = sumRe * sumRe + sumIm * sumIm;
   if (magSq > 1e-6) {
-    return { phaseRad: Math.atan2(sumIm, sumRe), isDecoherent: false };
+    return { phaseRad: Math.atan2(sumIm, sumRe), isDecoherent: false, energy, mixedEnergy };
   }
-  return { phaseRad: complexPhase(strongest.amp), isDecoherent: false };
+  return { phaseRad: complexPhase(strongest.amp), isDecoherent: false, energy, mixedEnergy };
 }
 
 /**
@@ -196,22 +214,30 @@ function OscilloscopeScreen({ sample }: { readonly sample: WaveformSample }) {
       }
 
       const tSec = s.reducedMotion ? 0 : nowMs * 0.001;
-      const cycles = 3.5;
+      const isE2 = s.energy === 2;
+      const cycles = isE2 ? 5.25 : 3.5; // Exact 1.5× spatial frequency for E2 (k2/k1 = 1.5)
+      const timeRate = isE2 ? 9.4 : 6.8;
 
       // 5. Draw live oscilloscope trace
-      const drawTrace = (phaseShift: number, width: number, alpha: number, glow: boolean) => {
+      const drawTrace = (
+        phaseShift: number,
+        width: number,
+        alpha: number,
+        glow: boolean,
+        overrideStroke?: string,
+      ) => {
         ctx.save();
         ctx.globalAlpha = alpha;
-        ctx.strokeStyle = strokeHex;
+        ctx.strokeStyle = overrideStroke ?? strokeHex;
         ctx.lineWidth = width;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
         if (glow) {
-          ctx.shadowColor = strokeHex;
-          ctx.shadowBlur = 8;
+          ctx.shadowColor = overrideStroke ?? strokeHex;
+          ctx.shadowBlur = isE2 ? 10 : 8;
         }
         ctx.beginPath();
-        const steps = Math.max(48, Math.floor(cssW / 2.5));
+        const steps = Math.max(isE2 ? 72 : 48, Math.floor(cssW / (isE2 ? 1.8 : 2.5)));
         for (let i = 0; i <= steps; i++) {
           const u = i / steps;
           const x = u * cssW;
@@ -223,16 +249,21 @@ function OscilloscopeScreen({ sample }: { readonly sample: WaveformSample }) {
             if (s.isDecoherent) {
               // Classical decoherent carrier: double-frequency shimmer envelope
               const carrier =
-                Math.sin(u * Math.PI * 2 * cycles - tSec * 7.5 + phaseShift) * 0.72 +
+                Math.sin(u * Math.PI * 2 * cycles - tSec * (timeRate + 0.7) + phaseShift) * 0.72 +
                 Math.sin(u * Math.PI * 2 * (cycles * 1.6) + tSec * 5.2) * 0.28;
               y = midY + carrier * waveAmpPx * env;
+            } else if (s.mixedEnergy) {
+              // Incoherent E1 + E2 beating waveform (3.5 cycles + 5.25 cycles)
+              const e1Val = Math.sin(u * Math.PI * 2 * 3.5 - tSec * 6.8 + s.phaseRad + phaseShift);
+              const e2Val = Math.sin(u * Math.PI * 2 * 5.25 - tSec * 9.4 + s.phaseRad + phaseShift);
+              y = midY + (e1Val * 0.52 + e2Val * 0.48) * waveAmpPx * env;
             } else {
-              // Coherent standing/pulsing sine wave locked to arriving physical phase
+              // Coherent standing/pulsing sine wave locked to arriving physical phase & energy
               const standingBeat = s.reducedMotion
                 ? 1
-                : 0.86 + 0.14 * Math.cos(tSec * 4.2);
+                : 0.86 + 0.14 * Math.cos(tSec * (isE2 ? 5.6 : 4.2));
               const val = Math.sin(
-                u * Math.PI * 2 * cycles - tSec * 6.8 + s.phaseRad + phaseShift,
+                u * Math.PI * 2 * cycles - tSec * timeRate + s.phaseRad + phaseShift,
               );
               y = midY + val * waveAmpPx * env * standingBeat;
             }
@@ -257,6 +288,10 @@ function OscilloscopeScreen({ sample }: { readonly sample: WaveformSample }) {
         ctx.restore();
         // Crisp primary luminous trace
         drawTrace(0, 1.85, 0.96, true);
+        // High-energy sharp white-hot core highlight for E2
+        if (isE2 || s.mixedEnergy) {
+          drawTrace(0, 0.9, 0.72, false, '#FFFFFF');
+        }
       } else {
         // Calm idle or dark-port 0% flatline convergence
         ctx.save();
@@ -291,10 +326,12 @@ function OscilloscopeScreen({ sample }: { readonly sample: WaveformSample }) {
       }
     };
   }, [
+    sample.energy,
     sample.hasMeasurement,
     sample.intensity,
     sample.isDark,
     sample.isDecoherent,
+    sample.mixedEnergy,
     sample.phaseRad,
     sample.reducedMotion,
     sample.status,
@@ -357,13 +394,14 @@ export function DetectorStrip({
           }
         }
 
-        const { phaseRad, isDecoherent } = derivePhaseInfo(
+        const { phaseRad, isDecoherent, energy, mixedEnergy } = deriveWaveInfo(
           result?.hits ?? [],
           currentTick,
           isSimulating,
         );
 
         const targetText = isDark ? `≤${targetPercent}%` : `≥${targetPercent}%`;
+        const showEnergyBadge = hasMeasurement && rawReceived > 0.005 && (energy === 2 || mixedEnergy);
 
         return (
           <div
@@ -382,6 +420,11 @@ export function DetectorStrip({
                 <span className="ts-detector-kind">
                   {isDark ? 'NULL' : 'OSC'} · {targetText}
                 </span>
+                {showEnergyBadge ? (
+                  <span className="ts-detector-energy-badge">
+                    {mixedEnergy ? 'E1+E2' : 'E2'}
+                  </span>
+                ) : null}
               </div>
               <span className="ts-detector-value">
                 {hasMeasurement ? `${receivedPercent}%` : '—'}
@@ -410,6 +453,8 @@ export function DetectorStrip({
                   hasMeasurement,
                   phaseRad,
                   isDecoherent,
+                  energy,
+                  mixedEnergy,
                   reducedMotion,
                 }}
               />

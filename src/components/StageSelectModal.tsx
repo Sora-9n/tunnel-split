@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { CHAPTERS, getStagesByChapter } from '../stages';
 import {
   getChapterClearCount,
@@ -25,6 +25,8 @@ export function StageSelectModal({
   onSelectStage,
   onClose,
 }: StageSelectModalProps) {
+  const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
+
   useEffect(() => {
     if (!isOpen) {
       return;
@@ -44,6 +46,13 @@ export function StageSelectModal({
   }
 
   const totalProgress = getTotalProgress(persistedState);
+
+  const handleJumpToChapter = (chapterId: string) => {
+    const el = sectionRefs.current[chapterId];
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
 
   return (
     <div
@@ -92,6 +101,32 @@ export function StageSelectModal({
           </div>
         </div>
 
+        <nav className="ts-chapter-nav" aria-label="チャプタークイック移動">
+          {CHAPTERS.map((chapter) => {
+            const chapterStages = getStagesByChapter(chapter.id);
+            const unlocked = isChapterUnlocked(chapter.id, persistedState, unlockAll);
+            const chapterCleared = getChapterClearCount(chapter.id, persistedState);
+            const hasCurrent = chapterStages.some((s) => s.id === currentStageId);
+
+            return (
+              <button
+                key={chapter.id}
+                type="button"
+                className={`ts-chapter-jump${hasCurrent ? ' ts-chapter-jump--current' : ''}${
+                  unlocked ? '' : ' ts-chapter-jump--locked'
+                }`}
+                onClick={() => handleJumpToChapter(chapter.id)}
+                title={`${chapter.code} ${chapter.jaTitle}`}
+              >
+                <span className="ts-chapter-jump-code">{chapter.code}</span>
+                <span className="ts-chapter-jump-count">
+                  {chapterCleared}/{chapterStages.length}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+
         <div className="ts-stage-modal-body">
           {CHAPTERS.map((chapter) => {
             const chapterStages = getStagesByChapter(chapter.id);
@@ -104,6 +139,9 @@ export function StageSelectModal({
             return (
               <section
                 key={chapter.id}
+                ref={(node) => {
+                  sectionRefs.current[chapter.id] = node;
+                }}
                 className={`ts-chapter-section${
                   unlocked ? '' : ' ts-chapter-section--locked'
                 }`}

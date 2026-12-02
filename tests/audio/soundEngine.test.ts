@@ -571,5 +571,87 @@ describe('SoundEngine', () => {
 
       engine.dispose();
     });
+
+    it('plays ascending pitch sweep for E1->E2 and descending sweep for E2->E1 via energyShiftEvents', () => {
+      (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+
+      const engine = new SoundEngine({ forceMuted: false });
+      engine.unlock();
+      const ctx = MockAudioContext.instances[0]!;
+
+      const spyEnergyShift = vi.spyOn(engine, 'playEnergyShift');
+      const board: BoardConfig = {
+        cells: [
+          { kind: 'emitter', x: 0, y: 3, dir: 'E' },
+          { kind: 'detector', id: 'd1', x: 7, y: 3, targetIntensity: 0.99 },
+        ],
+      };
+      const placedPieces: PlacedPiece[] = [
+        { kind: 'energy_shifter', x: 2, y: 3 },
+        { kind: 'energy_shifter', x: 4, y: 3 },
+      ];
+      const result = solveBoard(board, placedPieces);
+      expect(result.energyShiftEvents).toHaveLength(2);
+
+      // Tick window covering first energy_shifter (E1 -> E2 at tick 2)
+      ctx.currentTime = 1.0;
+      const oscBeforeUp = ctx.oscillators.length;
+      engine.syncSimulationTick(result, 1, 2.1, board, placedPieces);
+      expect(spyEnergyShift).toHaveBeenCalledWith(2);
+
+      const upOscs = ctx.oscillators.slice(oscBeforeUp);
+      expect(upOscs.length).toBeGreaterThanOrEqual(2);
+      const upStart = upOscs[0]!.frequency.setValueAtTime.mock.calls[0]?.[0] as number;
+      const upEnd = upOscs[0]!.frequency.exponentialRampToValueAtTime.mock.calls[0]?.[0] as number;
+      expect(upEnd).toBeGreaterThan(upStart);
+
+      // Tick window covering second energy_shifter (E2 -> E1 at tick 4)
+      ctx.currentTime = 1.4;
+      const oscBeforeDown = ctx.oscillators.length;
+      engine.syncSimulationTick(result, 3.1, 4.1, board, placedPieces);
+      expect(spyEnergyShift).toHaveBeenCalledWith(1);
+
+      const downOscs = ctx.oscillators.slice(oscBeforeDown);
+      expect(downOscs.length).toBeGreaterThanOrEqual(2);
+      const downStart = downOscs[0]!.frequency.setValueAtTime.mock.calls[0]?.[0] as number;
+      const downEnd = downOscs[0]!.frequency.exponentialRampToValueAtTime.mock.calls[0]?.[0] as number;
+      expect(downEnd).toBeLessThan(downStart);
+
+      engine.dispose();
+    });
+
+    it('suppresses energyShiftEvents SFX when forceMuted or userMuted', () => {
+      (globalThis as Record<string, unknown>).AudioContext = MockAudioContext;
+
+      const board: BoardConfig = {
+        cells: [
+          { kind: 'emitter', x: 0, y: 3, dir: 'E' },
+          { kind: 'detector', id: 'd1', x: 6, y: 3, targetIntensity: 0.99 },
+        ],
+      };
+      const placedPieces: PlacedPiece[] = [{ kind: 'energy_shifter', x: 2, y: 3 }];
+      const result = solveBoard(board, placedPieces);
+
+      // 1. forceMuted (?mute=1): never instantiates AudioContext or plays sound
+      const forcedEngine = new SoundEngine({ forceMuted: true });
+      const spyForced = vi.spyOn(forcedEngine, 'playEnergyShift');
+      forcedEngine.unlock();
+      forcedEngine.syncSimulationTick(result, 0, 5, board, placedPieces);
+      forcedEngine.playEnergyShift(2);
+      expect(spyForced).toHaveBeenCalledTimes(1); // direct call only; syncSimulationTick bails early
+      expect(MockAudioContext.instances).toHaveLength(0);
+      forcedEngine.dispose();
+
+      // 2. userMuted: creates context on unlock, but emits zero oscillators while muted
+      const userEngine = new SoundEngine({ forceMuted: false, initialMuted: true });
+      userEngine.unlock();
+      const ctx = MockAudioContext.instances[0]!;
+      const oscCountBefore = ctx.oscillators.length;
+      userEngine.syncSimulationTick(result, 0, 5, board, placedPieces);
+      userEngine.playEnergyShift(2);
+      userEngine.playEnergyShift(1);
+      expect(ctx.oscillators.length).toBe(oscCountBefore);
+      userEngine.dispose();
+    });
   });
 });

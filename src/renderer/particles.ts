@@ -1,9 +1,9 @@
-import type { InterferenceKind } from '../engine';
+import type { EnergyLevel, InterferenceKind } from '../engine';
 import { PALETTE } from '../styles/palette';
 import { DECOHERENT_COLOR } from './phaseColor';
 import type { BoardMetrics } from './types';
 
-type RippleKind = InterferenceKind | 'observer';
+type RippleKind = InterferenceKind | 'observer' | 'energy_up' | 'energy_down';
 
 interface RippleSlot {
   active: boolean;
@@ -48,6 +48,20 @@ const DISSIPATION_COLORS: readonly string[] = [
   '#A78BFA',
 ];
 
+const ENERGY_UP_COLORS: readonly string[] = [
+  PALETTE.violet,
+  '#E9D5FF',
+  '#FFFFFF',
+  PALETTE.accent,
+];
+
+const ENERGY_DOWN_COLORS: readonly string[] = [
+  PALETTE.accent,
+  '#A5F3FC',
+  PALETTE.violet,
+  '#E0F2FE',
+];
+
 function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
@@ -57,6 +71,7 @@ function clamp01(v: number): number {
  * - High-luminance constructive flashes & amplification ripples
  * - Destructive cancellation ripples + evaporating scatter particles
  * - Amber-gold observer EM pulses
+ * - Violet/cyan E1 <-> E2 energy transition rings & sparks
  * - Emerald/cyan detector convergence micro-particles
  */
 export class EffectsPool {
@@ -150,6 +165,54 @@ export class EffectsPool {
     slot.durationMs = 460;
     slot.strength = 1;
     slot.colorRgb = DECOHERENT_COLOR.rgb;
+  }
+
+  public spawnEnergyShift(
+    cellX: number,
+    cellY: number,
+    toEnergy: EnergyLevel,
+    nowMs: number,
+    reducedMotion = false,
+  ): void {
+    const slot = this.ripples[this.rippleCursor];
+    this.rippleCursor = (this.rippleCursor + 1) % MAX_RIPPLES;
+    if (slot) {
+      slot.active = true;
+      slot.cellX = cellX;
+      slot.cellY = cellY;
+      slot.kind = toEnergy === 2 ? 'energy_up' : 'energy_down';
+      slot.birthMs = nowMs;
+      slot.durationMs = 520;
+      slot.strength = 1;
+      slot.colorRgb = toEnergy === 2 ? '167, 139, 250' : '34, 211, 238';
+    }
+
+    if (reducedMotion) {
+      return;
+    }
+    const palette = toEnergy === 2 ? ENERGY_UP_COLORS : ENERGY_DOWN_COLORS;
+    const count = 12;
+    for (let i = 0; i < count; i++) {
+      const pSlot = this.particles[this.particleCursor];
+      this.particleCursor = (this.particleCursor + 1) % MAX_PARTICLES;
+      if (!pSlot) {
+        continue;
+      }
+      const r1 = this.nextRand();
+      const r2 = this.nextRand();
+      pSlot.active = true;
+      pSlot.mode = toEnergy === 2 ? 'dissipate' : 'converge';
+      pSlot.originCellX = cellX;
+      pSlot.originCellY = cellY;
+      pSlot.startAngle = (i / count) * Math.PI * 2 + (r1 - 0.5) * 0.25;
+      pSlot.angularSpeed = (toEnergy === 2 ? 1.8 : -1.4) * (0.7 + r2 * 0.5);
+      pSlot.startRadiusCells = toEnergy === 2 ? 0.14 : 0.48 + r1 * 0.14;
+      pSlot.endRadiusCells = toEnergy === 2 ? 0.52 + r2 * 0.18 : 0.12;
+      pSlot.birthMs = nowMs + r1 * 35;
+      pSlot.durationMs = 420 + r2 * 160;
+      pSlot.sizePx = 1.4 + r1 * 1.6;
+      pSlot.color = palette[i % palette.length] ?? PALETTE.violet;
+    }
   }
 
   public spawnDetectorConvergence(
@@ -333,6 +396,49 @@ export class EffectsPool {
         ctx.strokeStyle = `rgba(${r.colorRgb}, ${(0.65 * fade).toFixed(3)})`;
         ctx.lineWidth = 1.6;
         ctx.stroke();
+      } else if (r.kind === 'energy_up' || r.kind === 'energy_down') {
+        const isUp = r.kind === 'energy_up';
+        const flashAlpha = Math.max(0, 1 - t * 2.3) * 0.55;
+        if (flashAlpha > 0.01) {
+          const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, cellSize * 0.55);
+          glow.addColorStop(0, `rgba(255, 255, 255, ${(flashAlpha * 0.85).toFixed(3)})`);
+          glow.addColorStop(0.4, `rgba(${r.colorRgb}, ${(flashAlpha * 0.7).toFixed(3)})`);
+          glow.addColorStop(1, `rgba(${r.colorRgb}, 0)`);
+          ctx.fillStyle = glow;
+          ctx.beginPath();
+          ctx.arc(cx, cy, cellSize * 0.55, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Primary transition ring (expanding for E1->E2, contracting for E2->E1)
+        const radius = reducedMotion
+          ? cellSize * 0.36
+          : isUp
+            ? cellSize * 0.14 + cellSize * 0.5 * easeOut
+            : cellSize * 0.56 - cellSize * 0.36 * easeOut;
+
+        ctx.shadowColor = `rgba(${r.colorRgb}, 0.85)`;
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.arc(cx, cy, Math.max(2, radius), 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(${r.colorRgb}, ${(0.92 * fade).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1.3, 2.6 * (1 - t * 0.45));
+        ctx.stroke();
+
+        // Crisp diamond shockwave accent matching the energy_shifter geometry
+        if (!reducedMotion) {
+          const dR = Math.max(3, radius * (isUp ? 0.76 : 1.12));
+          ctx.shadowBlur = 0;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy - dR);
+          ctx.lineTo(cx + dR, cy);
+          ctx.lineTo(cx, cy + dR);
+          ctx.lineTo(cx - dR, cy);
+          ctx.closePath();
+          ctx.strokeStyle = `rgba(243, 232, 255, ${(0.58 * fade).toFixed(3)})`;
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        }
       } else {
         // Amber-gold observer EM pulse
         const radius = reducedMotion

@@ -23,24 +23,31 @@ function ToolIcon({ kind }: { readonly kind: InventoryKind }) {
           fill="none"
           aria-hidden="true"
         >
-          <line
-            x1="6"
-            y1="22"
-            x2="22"
-            y2="6"
-            stroke="#64748B"
-            strokeWidth="4.2"
-            strokeLinecap="round"
-          />
-          <line
-            x1="7.2"
-            y1="22"
-            x2="22"
-            y2="7.2"
-            stroke="#E2E8F0"
-            strokeWidth="1.9"
-            strokeLinecap="round"
-          />
+          <g transform="translate(14 14) rotate(-45)">
+            {/* Opaque dark-titanium light-blocking backing */}
+            <rect
+              x="-10.5"
+              y="-3.4"
+              width="21"
+              height="6.8"
+              rx="1.2"
+              fill="#1E293B"
+              stroke="#64748B"
+              strokeWidth="1.1"
+            />
+            {/* Backing hatch ticks */}
+            <path
+              d="M-6 0.2L-8 3.2M-2 0.2L-4 3.2M2 0.2L0 3.2M6 0.2L4 3.2"
+              stroke="#94A3B8"
+              strokeWidth="1"
+              strokeLinecap="round"
+            />
+            {/* Polished 100% silver reflective face */}
+            <rect x="-9.5" y="-3" width="19" height="2.6" rx="0.6" fill="#F8FAFC" />
+            {/* Heavy titanium end-clamps */}
+            <rect x="-11" y="-4.1" width="2.4" height="8.2" rx="0.6" fill="#64748B" />
+            <rect x="8.6" y="-4.1" width="2.4" height="8.2" rx="0.6" fill="#64748B" />
+          </g>
         </svg>
       );
     case 'splitter':
@@ -53,17 +60,32 @@ function ToolIcon({ kind }: { readonly kind: InventoryKind }) {
           fill="none"
           aria-hidden="true"
         >
-          <line
-            x1="6"
-            y1="22"
-            x2="22"
-            y2="6"
-            stroke="#22D3EE"
-            strokeWidth="2.8"
-            strokeLinecap="round"
-            strokeDasharray="3.5 3"
-          />
-          <circle cx="14" cy="14" r="2.4" fill="#22D3EE" />
+          <g transform="translate(14 14) rotate(-45)">
+            {/* Translucent cyan optical prism plate */}
+            <rect
+              x="-10.5"
+              y="-3.3"
+              width="21"
+              height="6.6"
+              rx="1.2"
+              fill="rgba(34, 211, 238, 0.2)"
+              stroke="#22D3EE"
+              strokeWidth="1.2"
+            />
+            {/* Dashed 50:50 beam-splitter slit */}
+            <line
+              x1="-8.2"
+              y1="0"
+              x2="8.2"
+              y2="0"
+              stroke="#ECFEFF"
+              strokeWidth="1.7"
+              strokeDasharray="3 2.4"
+            />
+            {/* Hollow precision mount pins */}
+            <circle cx="-10.5" cy="0" r="1.7" fill="#0D121D" stroke="#67E8F9" strokeWidth="1.1" />
+            <circle cx="10.5" cy="0" r="1.7" fill="#0D121D" stroke="#67E8F9" strokeWidth="1.1" />
+          </g>
         </svg>
       );
     case 'barrier_plate':
@@ -76,24 +98,12 @@ function ToolIcon({ kind }: { readonly kind: InventoryKind }) {
           fill="none"
           aria-hidden="true"
         >
-          <line
-            x1="11"
-            y1="4.5"
-            x2="11"
-            y2="23.5"
-            stroke="#F59E0B"
-            strokeWidth="2.8"
-            strokeLinecap="round"
-          />
-          <line
-            x1="17"
-            y1="4.5"
-            x2="17"
-            y2="23.5"
-            stroke="#22D3EE"
-            strokeWidth="2.8"
-            strokeLinecap="round"
-          />
+          <rect x="8.5" y="4.5" width="11" height="19" fill="rgba(34, 211, 238, 0.14)" />
+          <rect x="7.5" y="3.5" width="13" height="2.6" rx="0.8" fill="#334155" stroke="#94A3B8" strokeWidth="0.7" />
+          <rect x="7.5" y="21.9" width="13" height="2.6" rx="0.8" fill="#334155" stroke="#94A3B8" strokeWidth="0.7" />
+          <rect x="9" y="6.8" width="2.8" height="14.4" rx="1" fill="#F59E0B" />
+          <rect x="16.2" y="6.8" width="2.8" height="14.4" rx="1" fill="#22D3EE" />
+          <circle cx="14" cy="14" r="1.5" fill="#0D121D" stroke="#F8FAFC" strokeWidth="1" />
         </svg>
       );
     case 'phase_shifter':

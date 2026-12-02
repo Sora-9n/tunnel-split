@@ -9,6 +9,7 @@ import {
   isInBounds,
   type Coord,
   type Dir,
+  type EnergyLevel,
   type InterferenceEvent,
   type PlacedFixedCell,
   type PlacedPiece,
@@ -114,6 +115,7 @@ export class TunnelSplitRenderer {
   private lastPlayheadTick = -1;
   private readonly firedInterferenceIndices = new Set<number>();
   private readonly firedObserverIndices = new Set<number>();
+  private readonly firedEnergyShiftIndices = new Set<number>();
   private readonly satisfiedDetectorIds = new Set<string>();
   private disposed = false;
 
@@ -185,6 +187,7 @@ export class TunnelSplitRenderer {
     this.effects.reset();
     this.firedInterferenceIndices.clear();
     this.firedObserverIndices.clear();
+    this.firedEnergyShiftIndices.clear();
     this.satisfiedDetectorIds.clear();
     this.lastPlayheadTick = -1;
   }
@@ -498,6 +501,18 @@ export class TunnelSplitRenderer {
       }
     }
 
+    // 2b. Energy shifter E1 <-> E2 transition flashes & rings
+    for (let i = 0; i < solve.energyShiftEvents.length; i++) {
+      const ev = solve.energyShiftEvents[i];
+      if (!ev || ev.tick > tick || this.firedEnergyShiftIndices.has(i)) {
+        continue;
+      }
+      this.firedEnergyShiftIndices.add(i);
+      if (tick - ev.tick <= 1.6) {
+        this.effects.spawnEnergyShift(ev.x, ev.y, ev.toEnergy, nowMs, state.reducedMotion);
+      }
+    }
+
     // 3. Detector convergence particles
     for (const det of Object.values(solve.detectors)) {
       if (this.satisfiedDetectorIds.has(det.id)) {
@@ -545,83 +560,158 @@ export class TunnelSplitRenderer {
     metrics: BoardMetrics,
     nowMs: number,
   ): void {
-    const drawForPlate = (
-      x: number,
-      y: number,
-      kind: 'barrier_plate_v' | 'barrier_plate_h',
-      isPreview: boolean,
-    ): void => {
-      const dirs: readonly Dir[] = kind === 'barrier_plate_v' ? ['E', 'W'] : ['N', 'S'];
-      // Ensure preview plate is present in the gridView for checkResonance
-      const effectiveGrid: ResonanceGridView = isPreview
-        ? {
-            ...gridView,
-            pieces: new Map([
-              ...gridView.pieces.entries(),
-              [cellKey(x, y), { x, y, kind }],
-            ]),
-          }
-        : gridView;
-
-      for (const dir of dirs) {
-        const res = checkResonance(effectiveGrid, x, y, dir, 1);
-        if (res.valid && res.cavityCoords.length > 0) {
-          for (const cavCoord of res.cavityCoords) {
-            drawResonanceGuide(
-              ctx,
-              this.cellCenter(x, y),
-              this.cellCenter(cavCoord.x, cavCoord.y),
-              this.cellCenter(res.barrierCoord.x, res.barrierCoord.y),
-              res.orientation,
-              metrics.cellSize,
-              isPreview,
-              nowMs,
-              state.reducedMotion,
-            );
-          }
-        }
-      }
-    };
-
     const dragOriginKey = state.dragPreview
       ? cellKey(state.dragPreview.from.x, state.dragPreview.from.y)
       : null;
 
+    // Active valid preview piece (barrier_plate, phase_pi, phase_half_pi, etc.)
+    let previewPiece: PlacedPiece | null = null;
+    if (
+      state.dragPreview &&
+      state.dragPreview.hoverCell &&
+      state.dragPreview.valid
+    ) {
+      previewPiece = {
+        x: state.dragPreview.hoverCell.x,
+        y: state.dragPreview.hoverCell.y,
+        kind: state.dragPreview.kind,
+      };
+    } else if (!state.dragPreview && state.hoverPreview && state.hoverPreview.valid) {
+      previewPiece = {
+        x: state.hoverPreview.x,
+        y: state.hoverPreview.y,
+        kind: state.hoverPreview.kind,
+      };
+    }
+
+    const previewAffectsResonance =
+      previewPiece !== null &&
+      (previewPiece.kind === 'barrier_plate_v' ||
+        previewPiece.kind === 'barrier_plate_h' ||
+        previewPiece.kind === 'phase_pi' ||
+        previewPiece.kind === 'phase_half_pi');
+
+    const effectiveGrid: ResonanceGridView =
+      previewAffectsResonance && previewPiece
+        ? {
+            ...gridView,
+            pieces: new Map([
+              ...gridView.pieces.entries(),
+              [cellKey(previewPiece.x, previewPiece.y), previewPiece],
+            ]),
+          }
+        : gridView;
+
+    // Show E2 resonance guides whenever E2 is relevant to the current board/stage
+    let showE2Guides = state.hasEnergyShifter === true;
+    if (!showE2Guides) {
+      for (const piece of effectiveGrid.pieces.values()) {
+        if (piece.kind === 'energy_shifter') {
+          showE2Guides = true;
+          break;
+        }
+      }
+    }
+    if (!showE2Guides && previewPiece?.kind === 'energy_shifter') {
+      showE2Guides = true;
+    }
+    if (
+      !showE2Guides &&
+      state.solveResult &&
+      state.solveResult.energyShiftEvents.length > 0
+    ) {
+      showE2Guides = true;
+    }
+
+    const drawnCavities = new Set<string>();
+    const energiesToCheck: readonly EnergyLevel[] = showE2Guides ? [1, 2] : [1];
+
+    const canonicalPairKey = (a: Coord, b: Coord, energy: EnergyLevel): string => {
+      const ka = `${a.x},${a.y}`;
+      const kb = `${b.x},${b.y}`;
+      return ka < kb ? `${ka}|${kb}|E${energy}` : `${kb}|${ka}|E${energy}`;
+    };
+
+    const inspectBarrier = (
+      x: number,
+      y: number,
+      dirs: readonly Dir[],
+      sourceIsPreview: boolean,
+    ): void => {
+      for (const dir of dirs) {
+        for (const energy of energiesToCheck) {
+          const res = checkResonance(effectiveGrid, x, y, dir, energy);
+          if (!res.valid || res.cavityCoords.length === 0) {
+            continue;
+          }
+          const pairKey = canonicalPairKey({ x, y }, res.barrierCoord, energy);
+          if (drawnCavities.has(pairKey)) {
+            continue;
+          }
+
+          // Determine if this resonant cavity involves the current preview piece
+          const previewKey = previewPiece ? cellKey(previewPiece.x, previewPiece.y) : null;
+          const involvesPreview =
+            sourceIsPreview ||
+            (previewKey !== null &&
+              (cellKey(res.barrierCoord.x, res.barrierCoord.y) === previewKey ||
+                res.cavityCoords.some((c) => cellKey(c.x, c.y) === previewKey)));
+
+          // If both E1 and E2 resonate on the same pair (rare), E1 takes priority
+          if (
+            energy === 2 &&
+            drawnCavities.has(canonicalPairKey({ x, y }, res.barrierCoord, 1))
+          ) {
+            continue;
+          }
+
+          drawnCavities.add(pairKey);
+          drawResonanceGuide(
+            ctx,
+            this.cellCenter(x, y),
+            res.cavityCoords.map((c) => this.cellCenter(c.x, c.y)),
+            this.cellCenter(res.barrierCoord.x, res.barrierCoord.y),
+            res.orientation,
+            metrics.cellSize,
+            involvesPreview,
+            nowMs,
+            state.reducedMotion,
+            energy,
+          );
+        }
+      }
+    };
+
+    // 1. Placed barrier plates
     for (const [key, piece] of pieces.entries()) {
       if (key === dragOriginKey) {
         continue;
       }
-      if (piece.kind === 'barrier_plate_v' || piece.kind === 'barrier_plate_h') {
-        drawForPlate(piece.x, piece.y, piece.kind, false);
+      if (piece.kind === 'barrier_plate_v') {
+        inspectBarrier(piece.x, piece.y, ['E', 'W'], false);
+      } else if (piece.kind === 'barrier_plate_h') {
+        inspectBarrier(piece.x, piece.y, ['N', 'S'], false);
       }
     }
 
+    // 2. Preview barrier plate
     if (
-      state.dragPreview &&
-      state.dragPreview.hoverCell &&
-      state.dragPreview.valid &&
-      (state.dragPreview.kind === 'barrier_plate_v' ||
-        state.dragPreview.kind === 'barrier_plate_h')
+      previewPiece &&
+      (previewPiece.kind === 'barrier_plate_v' || previewPiece.kind === 'barrier_plate_h')
     ) {
-      drawForPlate(
-        state.dragPreview.hoverCell.x,
-        state.dragPreview.hoverCell.y,
-        state.dragPreview.kind,
+      inspectBarrier(
+        previewPiece.x,
+        previewPiece.y,
+        previewPiece.kind === 'barrier_plate_v' ? ['E', 'W'] : ['N', 'S'],
         true,
       );
-    } else if (
-      !state.dragPreview &&
-      state.hoverPreview &&
-      state.hoverPreview.valid &&
-      (state.hoverPreview.kind === 'barrier_plate_v' ||
-        state.hoverPreview.kind === 'barrier_plate_h')
-    ) {
-      drawForPlate(
-        state.hoverPreview.x,
-        state.hoverPreview.y,
-        state.hoverPreview.kind,
-        true,
-      );
+    }
+
+    // 3. Fixed potential barriers (supports block-to-block resonance & cavity phase-shifter preview)
+    for (const cell of effectiveGrid.fixedCells.values()) {
+      if (cell.kind === 'barrier' || cell.kind === 'high_barrier') {
+        inspectBarrier(cell.x, cell.y, ['E', 'S'], false);
+      }
     }
   }
 
@@ -655,10 +745,13 @@ export class TunnelSplitRenderer {
         : DECOHERENT_COLOR;
 
       const spanHalf = s * 0.54;
+      const isE2 = sw.energy === 2;
       const maxAmp = clamp(Math.sqrt(sw.intensity) * s * 0.26, s * 0.12, s * 0.28) * entryT;
-      const osc = reducedMotion ? 1 : Math.cos(nowMs * 0.011 + complexPhase(sw.amp));
-      const halfWaves = 2;
-      const samples = 28;
+      const osc = reducedMotion
+        ? 1
+        : Math.cos(nowMs * (isE2 ? 0.015 : 0.011) + complexPhase(sw.amp));
+      const halfWaves = isE2 ? 3 : 2;
+      const samples = isE2 ? 36 : 28;
 
       ctx.save();
       ctx.translate(center.x, center.y);
@@ -682,13 +775,13 @@ export class TunnelSplitRenderer {
         ctx.lineTo(px, py);
       }
       ctx.closePath();
-      ctx.fillStyle = `rgba(${phaseColor.rgb}, ${(0.14 * entryT).toFixed(3)})`;
+      ctx.fillStyle = `rgba(${phaseColor.rgb}, ${((isE2 ? 0.18 : 0.14) * entryT).toFixed(3)})`;
       ctx.fill();
 
       // Dashed harmonic envelope boundary
       ctx.strokeStyle = `rgba(${phaseColor.rgb}, ${(0.38 * entryT).toFixed(3)})`;
       ctx.lineWidth = 1;
-      ctx.setLineDash([3, 3]);
+      ctx.setLineDash(isE2 ? [2.5, 2] : [3, 3]);
       for (const sign of [1, -1]) {
         ctx.beginPath();
         for (let i = 0; i <= samples; i++) {
@@ -703,8 +796,8 @@ export class TunnelSplitRenderer {
       ctx.setLineDash([]);
 
       // Neon oscillating standing wave dual curves
-      ctx.shadowColor = phaseColor.hex;
-      ctx.shadowBlur = 10;
+      ctx.shadowColor = isE2 ? '#FFFFFF' : phaseColor.hex;
+      ctx.shadowBlur = isE2 ? 12 : 10;
       for (const sign of [1, -1]) {
         ctx.beginPath();
         for (let i = 0; i <= samples; i++) {
@@ -719,6 +812,20 @@ export class TunnelSplitRenderer {
         ctx.lineWidth = sign === 1 ? Math.max(2, s * 0.042) : Math.max(1.2, s * 0.024);
         ctx.stroke();
       }
+      if (isE2) {
+        ctx.shadowBlur = 0;
+        ctx.beginPath();
+        for (let i = 0; i <= samples; i++) {
+          const u = i / samples;
+          const px = -spanHalf + u * spanHalf * 2;
+          const py = osc * Math.sin(u * Math.PI * halfWaves) * maxAmp;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+        ctx.lineWidth = Math.max(1, s * 0.018);
+        ctx.stroke();
+      }
       ctx.shadowBlur = 0;
 
       // Crisp luminous nodes
@@ -728,7 +835,7 @@ export class TunnelSplitRenderer {
         const nx = -spanHalf + uNode * spanHalf * 2;
         ctx.beginPath();
         ctx.arc(nx, 0, nodeR, 0, Math.PI * 2);
-        ctx.fillStyle = phaseColor.coreHex;
+        ctx.fillStyle = isE2 ? '#FFFFFF' : phaseColor.coreHex;
         ctx.fill();
         ctx.strokeStyle = phaseColor.hex;
         ctx.lineWidth = 1.2;
@@ -773,9 +880,9 @@ export class TunnelSplitRenderer {
    * Always-on phase-colored coherent neon wave:
    * - Color shifts continuously with φ = atan2(im, re):
    *   0 = Neon Cyan (#22D3EE), +π/2 = Emerald (#34D399), π = Magenta/Coral (#F43F5E), -π/2 = Violet (#A78BFA).
-   * - Wavelength = 1 tile (`cellSize`), so k = 2π / cellSize guarantees seamless C¹ crest/trough
-   *   alignment across tile boundaries and physically faithful crest-to-crest (in-phase) vs
-   *   crest-to-trough (anti-phase) collision at interference junctions.
+   * - E1 (k1 = π/2): 1 full wavelength per cell (`cellSize`).
+   * - E2 (k2 = 3π/4): 1.5× higher spatial frequency (`cellSize / 1.5`) with seamless C¹ tile continuity
+   *   and sharper high-energy white-hot core filament.
    */
   private drawCoherentSegment(
     ctx: CanvasRenderingContext2D,
@@ -803,6 +910,7 @@ export class TunnelSplitRenderer {
     const ny = ux;
 
     const s = metrics.cellSize;
+    const isE2 = seg.energy === 2;
     const sqrtInt = Math.sqrt(Math.max(0.01, seg.intensity));
     const coreWidth = clamp(sqrtInt * s * 0.068, 1.6, s * 0.115);
     const isTunnel = seg.kind === 'tunnel';
@@ -815,25 +923,30 @@ export class TunnelSplitRenderer {
     ctx.lineJoin = 'round';
 
     // 1. Subtle straight optical axis reference line so wave crests & troughs stand out sharply
-    ctx.strokeStyle = `rgba(${color.rgb}, ${isTunnel ? 0.14 : 0.22})`;
-    ctx.lineWidth = Math.max(1, coreWidth * 0.42);
+    ctx.strokeStyle = isE2
+      ? `rgba(233, 213, 255, ${isTunnel ? 0.18 : 0.3})`
+      : `rgba(${color.rgb}, ${isTunnel ? 0.14 : 0.22})`;
+    ctx.lineWidth = Math.max(1, coreWidth * (isE2 ? 0.5 : 0.42));
     ctx.beginPath();
     ctx.moveTo(start.x, start.y);
     ctx.lineTo(hx, hy);
     ctx.stroke();
 
-    // 2. Spatially phase-locked sinusoidal wave (exact 1 full wavelength per cell -> k = 2π / s)
-    const wavelength = Math.max(18, s);
+    // 2. Spatially phase-locked sinusoidal wave:
+    // E1 -> 1.0 cycle/cell; E2 -> 1.5 cycles/cell (exact k2/k1 = 1.5 frequency ratio)
+    const freqScale = isE2 ? 1.5 : 1.0;
+    const wavelength = Math.max(12, s / freqScale);
     const k = (Math.PI * 2) / wavelength;
-    const waveTime = reducedMotion ? 0 : nowMs * 0.0085;
-    const waveAmp = clamp(sqrtInt * s * 0.145, 3.0, s * 0.2);
-    const steps = Math.max(12, Math.ceil(len / 2.5));
+    const spatialOrigin = (seg.from.x * ux + seg.from.y * uy) * s;
+    const waveTime = reducedMotion ? 0 : nowMs * (isE2 ? 0.0115 : 0.0085);
+    const waveAmp = clamp(sqrtInt * s * (isE2 ? 0.152 : 0.145), 3.0, s * 0.21);
+    const steps = Math.max(isE2 ? 18 : 12, Math.ceil(len / (isE2 ? 1.75 : 2.5)));
 
     const traceSinePath = (): void => {
       ctx.beginPath();
       for (let i = 0; i <= steps; i++) {
         const dist = (len * i) / steps;
-        const offset = Math.sin(dist * k - waveTime + physPhase) * waveAmp;
+        const offset = Math.sin((spatialOrigin + dist) * k - waveTime + physPhase) * waveAmp;
         const px = start.x + ux * dist + nx * offset;
         const py = start.y + uy * dist + ny * offset;
         if (i === 0) ctx.moveTo(px, py);
@@ -843,48 +956,48 @@ export class TunnelSplitRenderer {
 
     // Wide neon bloom aura along the sine waveform
     traceSinePath();
-    ctx.strokeStyle = `rgba(${color.rgb}, ${isTunnel ? 0.18 : 0.28})`;
-    ctx.lineWidth = coreWidth * 3.1;
+    ctx.strokeStyle = `rgba(${color.rgb}, ${isTunnel ? 0.18 : isE2 ? 0.34 : 0.28})`;
+    ctx.lineWidth = coreWidth * (isE2 ? 3.5 : 3.1);
     ctx.stroke();
 
     // Vivid neon phase-colored wave body
-    ctx.shadowColor = color.hex;
-    ctx.shadowBlur = isTunnel ? 6 : 12;
+    ctx.shadowColor = isE2 ? '#FFFFFF' : color.hex;
+    ctx.shadowBlur = isTunnel ? 6 : isE2 ? 15 : 12;
     traceSinePath();
     ctx.strokeStyle = isTunnel ? `rgba(${color.rgb}, 0.72)` : color.hex;
-    ctx.lineWidth = coreWidth * 0.96;
+    ctx.lineWidth = coreWidth * (isE2 ? 1.02 : 0.96);
     ctx.stroke();
     ctx.shadowBlur = 0;
 
-    // Bright hot inner filament along the sine curve
+    // Bright hot inner filament along the sine curve (extra sharp & luminous for E2)
     if (!isTunnel) {
       traceSinePath();
-      ctx.strokeStyle = color.coreHex;
-      ctx.globalAlpha = 0.75;
-      ctx.lineWidth = Math.max(0.9, coreWidth * 0.32);
+      ctx.strokeStyle = isE2 ? '#FFFFFF' : color.coreHex;
+      ctx.globalAlpha = isE2 ? 0.92 : 0.75;
+      ctx.lineWidth = Math.max(isE2 ? 1.15 : 0.9, coreWidth * (isE2 ? 0.44 : 0.32));
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
 
     // Leading luminous photon wavefront bead while propagating
     if (progress < 0.999) {
-      const headOffset = Math.sin(len * k - waveTime + physPhase) * waveAmp;
+      const headOffset = Math.sin((spatialOrigin + len) * k - waveTime + physPhase) * waveAmp;
       const tipX = hx + nx * headOffset;
       const tipY = hy + ny * headOffset;
-      const tipR = Math.max(3, coreWidth * 1.15);
+      const tipR = Math.max(3, coreWidth * (isE2 ? 1.28 : 1.15));
 
-      const tipGlow = ctx.createRadialGradient(tipX, tipY, 0, tipX, tipY, tipR * 3.2);
-      tipGlow.addColorStop(0, color.coreHex);
-      tipGlow.addColorStop(0.35, `rgba(${color.rgb}, 0.75)`);
+      const tipGlow = ctx.createRadialGradient(tipX, tipY, 0, tipX, tipY, tipR * 3.4);
+      tipGlow.addColorStop(0, '#FFFFFF');
+      tipGlow.addColorStop(0.32, isE2 ? 'rgba(233, 213, 255, 0.85)' : `rgba(${color.rgb}, 0.75)`);
       tipGlow.addColorStop(1, `rgba(${color.rgb}, 0)`);
       ctx.fillStyle = tipGlow;
       ctx.beginPath();
-      ctx.arc(tipX, tipY, tipR * 3.2, 0, Math.PI * 2);
+      ctx.arc(tipX, tipY, tipR * 3.4, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = '#FFFFFF';
       ctx.beginPath();
-      ctx.arc(tipX, tipY, tipR * 0.48, 0, Math.PI * 2);
+      ctx.arc(tipX, tipY, tipR * (isE2 ? 0.56 : 0.48), 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -894,6 +1007,7 @@ export class TunnelSplitRenderer {
   /**
    * Decoherent (Quantum Observer measured) beam:
    * Amber Gold (#F59E0B) classical particle stream without wave oscillation.
+   * E2 streams pack 1.5× denser particles with brighter white-hot cores.
    */
   private drawDecoherentSegment(
     ctx: CanvasRenderingContext2D,
@@ -918,6 +1032,7 @@ export class TunnelSplitRenderer {
     const ux = dx / len;
     const uy = dy / len;
     const s = metrics.cellSize;
+    const isE2 = seg.energy === 2;
     const sqrtInt = Math.sqrt(Math.max(0.01, seg.intensity));
     const coreWidth = clamp(sqrtInt * s * 0.075, 1.7, s * 0.12);
 
@@ -925,34 +1040,34 @@ export class TunnelSplitRenderer {
     ctx.lineCap = 'round';
 
     // Warm amber particle-track halo
-    ctx.strokeStyle = `rgba(${DECOHERENT_COLOR.rgb}, 0.16)`;
-    ctx.lineWidth = coreWidth * 2.6;
+    ctx.strokeStyle = `rgba(${DECOHERENT_COLOR.rgb}, ${isE2 ? 0.22 : 0.16})`;
+    ctx.lineWidth = coreWidth * (isE2 ? 2.9 : 2.6);
     ctx.beginPath();
     ctx.moveTo(start.x, start.y);
     ctx.lineTo(hx, hy);
     ctx.stroke();
 
     // Subtle dashed classical trajectory guide
-    const dashLen = Math.max(4, s * 0.095);
-    const gapLen = Math.max(5.5, s * 0.125);
+    const dashLen = Math.max(3, s * (isE2 ? 0.068 : 0.095));
+    const gapLen = Math.max(4, s * (isE2 ? 0.088 : 0.125));
     const cycle = dashLen + gapLen;
     ctx.strokeStyle = `rgba(${DECOHERENT_COLOR.rgb}, 0.55)`;
     ctx.lineWidth = Math.max(1.2, coreWidth * 0.52);
     ctx.setLineDash([dashLen, gapLen]);
-    ctx.lineDashOffset = reducedMotion ? 0 : -((nowMs * 0.048) % cycle);
+    ctx.lineDashOffset = reducedMotion ? 0 : -((nowMs * (isE2 ? 0.068 : 0.048)) % cycle);
     ctx.beginPath();
     ctx.moveTo(start.x, start.y);
     ctx.lineTo(hx, hy);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Glowing discrete amber-gold photon particle stream
-    const spacing = Math.max(11, s * 0.25);
-    const drift = reducedMotion ? spacing * 0.5 : (nowMs * 0.048) % spacing;
+    // Glowing discrete amber-gold photon particle stream (1.5× denser for E2)
+    const spacing = Math.max(isE2 ? 7.5 : 11, s * (isE2 ? 0.168 : 0.25));
+    const drift = reducedMotion ? spacing * 0.5 : (nowMs * (isE2 ? 0.068 : 0.048)) % spacing;
     const beadR = clamp(coreWidth * 0.65, 2.0, 4.0);
 
-    ctx.shadowColor = DECOHERENT_COLOR.hex;
-    ctx.shadowBlur = 9;
+    ctx.shadowColor = isE2 ? '#FFFFFF' : DECOHERENT_COLOR.hex;
+    ctx.shadowBlur = isE2 ? 11 : 9;
     for (let d = drift; d <= len - 1; d += spacing) {
       const px = start.x + ux * d;
       const py = start.y + uy * d;
@@ -961,9 +1076,9 @@ export class TunnelSplitRenderer {
       ctx.arc(px, py, beadR, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = DECOHERENT_COLOR.coreHex;
+      ctx.fillStyle = isE2 ? '#FFFFFF' : DECOHERENT_COLOR.coreHex;
       ctx.beginPath();
-      ctx.arc(px, py, beadR * 0.42, 0, Math.PI * 2);
+      ctx.arc(px, py, beadR * (isE2 ? 0.52 : 0.42), 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.shadowBlur = 0;
@@ -1209,6 +1324,10 @@ export class TunnelSplitRenderer {
     nowMs: number,
   ): void {
     const observerStatus = new Map<string, { triggered: boolean; pulse: number }>();
+    const energyStatus = new Map<
+      string,
+      { triggered: boolean; pulse: number; toEnergy: EnergyLevel }
+    >();
     if (state.solveResult && state.playbackState !== 'idle') {
       for (const ev of state.solveResult.observerEvents) {
         if (ev.tick > state.playheadTick) {
@@ -1221,6 +1340,17 @@ export class TunnelSplitRenderer {
           observerStatus.set(key, { triggered: true, pulse });
         }
       }
+      for (const ev of state.solveResult.energyShiftEvents) {
+        if (ev.tick > state.playheadTick) {
+          continue;
+        }
+        const key = cellKey(ev.x, ev.y);
+        const pulse = Math.exp(-Math.max(0, state.playheadTick - ev.tick) * 2.1);
+        const prev = energyStatus.get(key);
+        if (!prev || pulse > prev.pulse) {
+          energyStatus.set(key, { triggered: true, pulse, toEnergy: ev.toEnergy });
+        }
+      }
     }
 
     const dragOriginKey = state.dragPreview
@@ -1231,12 +1361,16 @@ export class TunnelSplitRenderer {
       const center = this.cellCenter(piece.x, piece.y);
       const isDragOrigin = key === dragOriginKey;
       const obs = observerStatus.get(key);
+      const en = energyStatus.get(key);
 
       drawPiece(ctx, center.x, center.y, metrics.cellSize, piece.kind, {
         fixed: piece.fixed === true,
         alpha: isDragOrigin ? 0.24 : 1,
         observerTriggered: obs?.triggered ?? false,
         observerPulse: obs?.pulse ?? 0,
+        energyTriggered: en?.triggered ?? false,
+        energyPulse: en?.pulse ?? 0,
+        energyTo: en?.toEnergy ?? 2,
         nowMs,
         reducedMotion: state.reducedMotion,
       });
@@ -1308,8 +1442,8 @@ export class TunnelSplitRenderer {
 
   /**
    * Precision Analysis Mode (PHASE VIEW):
-   * Overlays exact phase pills (0, π/2, π, 3π/2, OBS) colored in their neon phase hue
-   * plus directional wavefront chevrons.
+   * Overlays exact phase pills (0, π/2, π, 3π/2, OBS, and E2·prefix for high-energy waves)
+   * colored in their neon phase hue plus directional wavefront chevrons.
    */
   private renderPhaseOverlay(
     ctx: CanvasRenderingContext2D,
@@ -1328,7 +1462,7 @@ export class TunnelSplitRenderer {
         continue;
       }
       const tagClass = seg.tag === COHERENT_TAG ? 'C' : 'O';
-      const edgeKey = `${seg.from.x},${seg.from.y}->${seg.to.x},${seg.to.y}|${seg.dir}|${tagClass}`;
+      const edgeKey = `${seg.from.x},${seg.from.y}->${seg.to.x},${seg.to.y}|${seg.dir}|E${seg.energy}|${tagClass}`;
       const existing = edgeMap.get(edgeKey);
       if (!existing || seg.tick >= existing.seg.tick) {
         edgeMap.set(edgeKey, { seg, progress });
@@ -1363,6 +1497,7 @@ export class TunnelSplitRenderer {
       const ny = ux;
 
       const isDecoherent = seg.tag !== COHERENT_TAG;
+      const isE2 = seg.energy === 2;
       const color = isDecoherent
         ? DECOHERENT_COLOR
         : phaseToNeonColor(complexPhase(seg.amp));
@@ -1376,7 +1511,7 @@ export class TunnelSplitRenderer {
       ctx.save();
       ctx.translate(ax, ay);
       ctx.rotate(Math.atan2(uy, ux));
-      ctx.fillStyle = color.coreHex;
+      ctx.fillStyle = isE2 ? '#FFFFFF' : color.coreHex;
       ctx.beginPath();
       ctx.moveTo(arrowSize * 0.85, 0);
       ctx.lineTo(-arrowSize * 0.65, -arrowSize * 0.58);
@@ -1388,7 +1523,7 @@ export class TunnelSplitRenderer {
 
       const midX = (start.x + hx) * 0.5;
       const midY = (start.y + hy) * 0.5;
-      const side = isDecoherent ? -1 : 1;
+      const side = isDecoherent || isE2 ? -1 : 1;
       const offsetDist = s * 0.24;
       let bx = midX + nx * offsetDist * side;
       let by = midY + ny * offsetDist * side;
@@ -1409,19 +1544,20 @@ export class TunnelSplitRenderer {
 
       placedBadges.push({ x: bx, y: by });
 
-      const label = isDecoherent ? 'OBS' : formatPhaseLabel(complexPhase(seg.amp));
+      const baseLabel = isDecoherent ? 'OBS' : formatPhaseLabel(complexPhase(seg.amp));
+      const label = isE2 ? `E2·${baseLabel}` : baseLabel;
       const textW = ctx.measureText(label).width;
       const pillW = Math.max(fontSize * 1.65, textW + 8);
       const pillH = fontSize + 5;
 
       drawPillRect(ctx, bx - pillW * 0.5, by - pillH * 0.5, pillW, pillH, pillH * 0.5);
-      ctx.fillStyle = 'rgba(9, 13, 20, 0.9)';
+      ctx.fillStyle = isE2 ? 'rgba(22, 16, 44, 0.94)' : 'rgba(9, 13, 20, 0.9)';
       ctx.fill();
-      ctx.strokeStyle = color.hex;
-      ctx.lineWidth = 1.15;
+      ctx.strokeStyle = isE2 ? PALETTE.violet : color.hex;
+      ctx.lineWidth = isE2 ? 1.35 : 1.15;
       ctx.stroke();
 
-      ctx.fillStyle = color.coreHex;
+      ctx.fillStyle = isE2 ? '#F5F3FF' : color.coreHex;
       ctx.fillText(label, bx, by + 0.5);
     }
 

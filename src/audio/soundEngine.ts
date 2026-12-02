@@ -1,11 +1,12 @@
 import {
   cellKey,
   type BoardConfig,
+  type EnergyLevel,
   type InterferenceKind,
   type PieceKind,
   type PlacedPiece,
   type SolveResult,
-} from '../engine/types';
+} from '../engine';
 
 export interface SoundEngineOptions {
   /** Hard mute override (e.g. from `?mute=1`). Never creates or resumes AudioContext. */
@@ -24,6 +25,7 @@ const MIN_INTERVAL_RESONANCE = 0.12;
 const MIN_INTERVAL_INTERFERENCE = 0.11;
 const MIN_INTERVAL_GATE = 0.1;
 const MIN_INTERVAL_OBSERVER = 0.08;
+const MIN_INTERVAL_ENERGY_SHIFT = 0.09;
 const MIN_INTERVAL_DETECTOR = 0.08;
 
 /**
@@ -816,6 +818,84 @@ export class SoundEngine {
     });
   }
 
+  /**
+   * Quantum energy-level transition pitch-shift cue:
+   * - E1 -> E2 (`toEnergy === 2`): crisp upward crystalline frequency glide
+   * - E2 -> E1 (`toEnergy === 1`): warm downward resonant frequency glide
+   */
+  public playEnergyShift(toEnergy: EnergyLevel): void {
+    const ctx = this.getPlayableContext(false);
+    if (!ctx || !this.sfxBus) {
+      return;
+    }
+    if (
+      !this.canTrigger(
+        `energyShift:${toEnergy}`,
+        ctx.currentTime,
+        MIN_INTERVAL_ENERGY_SHIFT,
+      )
+    ) {
+      return;
+    }
+    const now = ctx.currentTime;
+
+    if (toEnergy === 2) {
+      // Ascending E1 -> E2 shift (D5 -> A5 + shimmering overtone A5 -> E6)
+      this.scheduleTone(ctx, this.sfxBus, {
+        freq: FREQ.D5,
+        endFreq: FREQ.A5,
+        type: 'sine',
+        startTime: now,
+        attack: 0.008,
+        duration: 0.16,
+        peakGain: 0.16,
+      });
+      this.scheduleTone(ctx, this.sfxBus, {
+        freq: FREQ.A5,
+        endFreq: FREQ.E6,
+        type: 'triangle',
+        startTime: now + 0.014,
+        attack: 0.006,
+        duration: 0.145,
+        peakGain: 0.085,
+        filterType: 'lowpass',
+        filterFreq: 3800,
+      });
+      this.scheduleNoise(ctx, this.sfxBus, {
+        startTime: now,
+        duration: 0.032,
+        peakGain: 0.045,
+        filterType: 'bandpass',
+        filterFreq: 2400,
+        filterEndFreq: 4800,
+        filterQ: 3.5,
+      });
+      return;
+    }
+
+    // Descending E2 -> E1 shift (A5 -> D5 + soft fifth E5 -> A4)
+    this.scheduleTone(ctx, this.sfxBus, {
+      freq: FREQ.A5,
+      endFreq: FREQ.D5,
+      type: 'sine',
+      startTime: now,
+      attack: 0.008,
+      duration: 0.16,
+      peakGain: 0.15,
+    });
+    this.scheduleTone(ctx, this.sfxBus, {
+      freq: FREQ.E5,
+      endFreq: FREQ.A4,
+      type: 'triangle',
+      startTime: now + 0.012,
+      attack: 0.006,
+      duration: 0.15,
+      peakGain: 0.08,
+      filterType: 'lowpass',
+      filterFreq: 2600,
+    });
+  }
+
   /** Clear viridian bell harmonic for detector illumination. */
   public playDetectorLit(): void {
     const ctx = this.getPlayableContext(false);
@@ -1054,6 +1134,15 @@ export class SoundEngine {
     }
     if (hasObserver) {
       this.playObserver();
+    }
+
+    // 4b. Energy shifters -> ascending (E1->E2) / descending (E2->E1) pitch-shift glide
+    const seenEnergyTargets = new Set<EnergyLevel>();
+    for (const ev of result.energyShiftEvents) {
+      if (inWindow(ev.tick) && !seenEnergyTargets.has(ev.toEnergy)) {
+        seenEnergyTargets.add(ev.toEnergy);
+        this.playEnergyShift(ev.toEnergy);
+      }
     }
 
     // 5. Detector hits -> viridian bell harmonic

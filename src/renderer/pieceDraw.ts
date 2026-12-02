@@ -4,6 +4,7 @@ import {
   FLOAT_EPS,
   type Coord,
   type Dir,
+  type EnergyLevel,
   type PieceKind,
 } from '../engine';
 import { PALETTE } from '../styles/palette';
@@ -18,6 +19,9 @@ export interface PieceDrawOptions {
   readonly tint?: 'none' | 'valid' | 'invalid';
   readonly observerTriggered?: boolean;
   readonly observerPulse?: number;
+  readonly energyTriggered?: boolean;
+  readonly energyPulse?: number;
+  readonly energyTo?: EnergyLevel;
   readonly nowMs?: number;
   readonly reducedMotion?: boolean;
 }
@@ -196,57 +200,88 @@ export function drawPlacementCellHighlight(
 }
 
 /**
- * Luminous amber-cyan resonance coupling guide spanning the 1-tile empty cavity.
+ * Luminous resonance coupling guide spanning L ∈ {1, 2, 3} cavity cells.
+ * E1 cavities glow cyan-amber; E2 cavities glow violet-cyan with a subtle `E2` badge.
  */
 export function drawResonanceGuide(
   ctx: CanvasRenderingContext2D,
-  plateCenter: Coord,
-  gapCenter: Coord,
-  barrierCenter: Coord,
+  frontBarrierCenter: Coord,
+  cavityCenters: readonly Coord[],
+  backBarrierCenter: Coord,
   orientation: 'h' | 'v',
   cellSize: number,
   isPreview: boolean,
   nowMs: number,
   reducedMotion: boolean,
+  energy: EnergyLevel = 1,
 ): void {
+  if (cavityCenters.length === 0) {
+    return;
+  }
+
+  const firstCav = cavityCenters[0]!;
+  const lastCav = cavityCenters[cavityCenters.length - 1]!;
   const half = cellSize * 0.44;
   const dashOffset = reducedMotion ? 0 : -(nowMs * 0.02);
 
+  const minX = Math.min(firstCav.x, lastCav.x) - half;
+  const minY = Math.min(firstCav.y, lastCav.y) - half;
+  const maxX = Math.max(firstCav.x, lastCav.x) + half;
+  const maxY = Math.max(firstCav.y, lastCav.y) + half;
+  const boxW = maxX - minX;
+  const boxH = maxY - minY;
+
+  const isE2 = energy === 2;
+  const fillRgba = isE2
+    ? isPreview
+      ? 'rgba(167, 139, 250, 0.13)'
+      : 'rgba(167, 139, 250, 0.06)'
+    : isPreview
+      ? 'rgba(34, 211, 238, 0.11)'
+      : 'rgba(34, 211, 238, 0.05)';
+  const frameRgba = isE2
+    ? isPreview
+      ? 'rgba(167, 139, 250, 0.82)'
+      : 'rgba(167, 139, 250, 0.46)'
+    : isPreview
+      ? 'rgba(245, 158, 11, 0.78)'
+      : 'rgba(245, 158, 11, 0.42)';
+  const railRgba = isE2
+    ? isPreview
+      ? 'rgba(196, 181, 253, 0.85)'
+      : 'rgba(167, 139, 250, 0.48)'
+    : isPreview
+      ? 'rgba(34, 211, 238, 0.8)'
+      : 'rgba(34, 211, 238, 0.46)';
+
   ctx.save();
 
-  const gx = gapCenter.x - half;
-  const gy = gapCenter.y - half;
-  const gSize = half * 2;
-  drawRoundedRectPath(ctx, gx, gy, gSize, gSize, 4);
-  ctx.fillStyle = isPreview
-    ? 'rgba(34, 211, 238, 0.11)'
-    : 'rgba(34, 211, 238, 0.05)';
+  // Unified dashed cavity frame across all L cells
+  drawRoundedRectPath(ctx, minX, minY, boxW, boxH, 4);
+  ctx.fillStyle = fillRgba;
   ctx.fill();
 
-  ctx.strokeStyle = isPreview
-    ? 'rgba(245, 158, 11, 0.75)'
-    : 'rgba(245, 158, 11, 0.42)';
-  ctx.lineWidth = isPreview ? 1.5 : 1.1;
+  ctx.strokeStyle = frameRgba;
+  ctx.lineWidth = isPreview ? 1.55 : 1.1;
   ctx.setLineDash([4, 3]);
   ctx.lineDashOffset = dashOffset;
   ctx.stroke();
 
-  const dirX = Math.sign(barrierCenter.x - plateCenter.x);
-  const dirY = Math.sign(barrierCenter.y - plateCenter.y);
-  const startX = plateCenter.x + dirX * cellSize * 0.24;
-  const startY = plateCenter.y + dirY * cellSize * 0.24;
-  const endX = barrierCenter.x - dirX * cellSize * 0.44;
-  const endY = barrierCenter.y - dirY * cellSize * 0.44;
+  // Twin harmonic coupling rails from front barrier to back barrier
+  const dirX = Math.sign(backBarrierCenter.x - frontBarrierCenter.x);
+  const dirY = Math.sign(backBarrierCenter.y - frontBarrierCenter.y);
+  const startX = frontBarrierCenter.x + dirX * cellSize * 0.28;
+  const startY = frontBarrierCenter.y + dirY * cellSize * 0.28;
+  const endX = backBarrierCenter.x - dirX * cellSize * 0.42;
+  const endY = backBarrierCenter.y - dirY * cellSize * 0.42;
 
   const perpX = orientation === 'h' ? 0 : 1;
   const perpY = orientation === 'h' ? 1 : 0;
   const railSpread = cellSize * 0.22;
 
-  ctx.strokeStyle = isPreview
-    ? 'rgba(34, 211, 238, 0.78)'
-    : 'rgba(34, 211, 238, 0.45)';
-  ctx.lineWidth = isPreview ? 1.4 : 1.05;
-  ctx.setLineDash([5, 4]);
+  ctx.strokeStyle = railRgba;
+  ctx.lineWidth = isPreview ? 1.45 : 1.05;
+  ctx.setLineDash(isE2 ? [3.5, 2.5] : [5, 4]);
   ctx.lineDashOffset = -dashOffset;
 
   ctx.beginPath();
@@ -256,14 +291,39 @@ export function drawResonanceGuide(
   ctx.lineTo(endX - perpX * railSpread, endY - perpY * railSpread);
   ctx.stroke();
 
+  // Harmonic antinode dots in each cavity cell
   ctx.setLineDash([]);
-  const nodeR = Math.max(2, cellSize * 0.042);
-  ctx.fillStyle = isPreview
-    ? 'rgba(34, 211, 238, 0.75)'
-    : 'rgba(34, 211, 238, 0.38)';
-  ctx.beginPath();
-  ctx.arc(gapCenter.x, gapCenter.y, nodeR, 0, Math.PI * 2);
-  ctx.fill();
+  const nodeR = Math.max(2, cellSize * 0.04);
+  ctx.fillStyle = railRgba;
+  for (const cav of cavityCenters) {
+    ctx.beginPath();
+    ctx.arc(cav.x, cav.y, nodeR, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Subtle pill badge when cavity is E2-resonant (or multi-cell preview)
+  if (isE2 || (isPreview && cavityCenters.length > 1)) {
+    const midX = (minX + maxX) * 0.5;
+    const midY = minY + Math.max(7, cellSize * 0.14);
+    const label = isE2 ? `E2·L${cavityCenters.length}` : `L${cavityCenters.length}`;
+    const fontSize = Math.max(7, Math.min(9.5, Math.round(cellSize * 0.145)));
+    ctx.font = `700 ${fontSize}px ${FONT_STACK}`;
+    const tw = ctx.measureText(label).width;
+    const pw = tw + 7;
+    const ph = fontSize + 3.5;
+
+    drawRoundedRectPath(ctx, midX - pw * 0.5, midY - ph * 0.5, pw, ph, ph * 0.5);
+    ctx.fillStyle = 'rgba(9, 13, 20, 0.88)';
+    ctx.fill();
+    ctx.strokeStyle = isE2 ? PALETTE.violet : PALETTE.accent;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = isE2 ? '#E9D5FF' : '#CFFAFE';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, midX, midY + 0.5);
+  }
 
   ctx.restore();
 }
@@ -710,6 +770,9 @@ export function drawPiece(
     tint = 'none',
     observerTriggered = false,
     observerPulse = 0,
+    energyTriggered = false,
+    energyPulse = 0,
+    energyTo = 2,
     nowMs = 0,
     reducedMotion = false,
   } = opts;
@@ -729,16 +792,16 @@ export function drawPiece(
       drawNormalMirror(ctx, cx, cy, cellSize, 'backslash');
       break;
     case 'splitter_slash':
-      drawTunnelMirror(ctx, cx, cy, cellSize, 'slash');
+      drawHalfMirror(ctx, cx, cy, cellSize, 'slash');
       break;
     case 'splitter_backslash':
-      drawTunnelMirror(ctx, cx, cy, cellSize, 'backslash');
+      drawHalfMirror(ctx, cx, cy, cellSize, 'backslash');
       break;
     case 'barrier_plate_v':
-      drawResonancePlate(ctx, cx, cy, cellSize, 'v');
+      drawBarrierPlate(ctx, cx, cy, cellSize, 'v');
       break;
     case 'barrier_plate_h':
-      drawResonancePlate(ctx, cx, cy, cellSize, 'h');
+      drawBarrierPlate(ctx, cx, cy, cellSize, 'h');
       break;
     case 'phase_pi':
       drawPhaseShifter(ctx, cx, cy, cellSize, 'pi');
@@ -747,7 +810,7 @@ export function drawPiece(
       drawPhaseShifter(ctx, cx, cy, cellSize, 'half_pi');
       break;
     case 'energy_shifter':
-      drawEnergyShifter(ctx, cx, cy, cellSize);
+      drawEnergyShifter(ctx, cx, cy, cellSize, energyTriggered, energyPulse, energyTo);
       break;
     case 'observer':
       drawObserver(ctx, cx, cy, cellSize, observerTriggered, observerPulse, nowMs, reducedMotion);
@@ -771,7 +834,9 @@ export function drawPiece(
 }
 
 /**
- * Normal mirror ('/' or '\'): dark titanium body + high-contrast gleaming silver blade (#E2E8F0).
+ * Normal mirror ('/' or '\'):
+ * Heavy opaque anodized-titanium light-blocking backing (with schematic matte hatch)
+ * laminated to a high-reflectance silver-chrome optical face (100% reflection, zero transmission).
  */
 function drawNormalMirror(
   ctx: CanvasRenderingContext2D,
@@ -781,43 +846,78 @@ function drawNormalMirror(
   orientation: 'slash' | 'backslash',
 ): void {
   const angle = orientation === 'slash' ? -Math.PI * 0.25 : Math.PI * 0.25;
-  const len = s * 0.72;
-  const thick = Math.max(5.5, s * 0.128);
+  const len = s * 0.74;
+  const totalThick = Math.max(8, s * 0.175);
+  const faceThick = Math.max(3, totalThick * 0.38);
+  const backThick = totalThick - faceThick;
 
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(angle);
 
-  // Dark titanium housing with subtle cool rim
-  drawRoundedRectPath(ctx, -len * 0.5, -thick * 0.5, len, thick, 2.5);
-  ctx.fillStyle = '#253147';
+  // 1. Opaque light-blocking dark titanium backing slab (lower half)
+  drawRoundedRectPath(ctx, -len * 0.5, -totalThick * 0.5, len, totalThick, 2.2);
+  ctx.fillStyle = '#141D2E';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(226, 232, 240, 0.32)';
-  ctx.lineWidth = 1;
+
+  // Subtle solid machined backing bevel
+  ctx.fillStyle = '#1E293B';
+  ctx.fillRect(-len * 0.46, -totalThick * 0.5 + faceThick, len * 0.92, backThick - 1);
+
+  // Optical-schematic diagonal light-blocking hatch ticks along titanium backing
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(-len * 0.44, -totalThick * 0.5 + faceThick, len * 0.88, backThick);
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.36)';
+  ctx.lineWidth = Math.max(0.9, s * 0.017);
+  const hatchStep = Math.max(4.5, s * 0.095);
+  ctx.beginPath();
+  for (let hx = -len * 0.5; hx <= len * 0.5 + backThick; hx += hatchStep) {
+    ctx.moveTo(hx, -totalThick * 0.5 + faceThick);
+    ctx.lineTo(hx - backThick * 0.9, totalThick * 0.5 + 1);
+  }
+  ctx.stroke();
+  ctx.restore();
+
+  // Outer dark titanium perimeter stroke
+  drawRoundedRectPath(ctx, -len * 0.5, -totalThick * 0.5, len, totalThick, 2.2);
+  ctx.strokeStyle = '#64748B';
+  ctx.lineWidth = Math.max(1.1, s * 0.022);
   ctx.stroke();
 
-  // Bright silver reflective optical blade (#E2E8F0)
-  const bladeH = Math.max(2.4, thick * 0.44);
-  ctx.fillStyle = PALETTE.mirrorHighlight;
-  ctx.fillRect(-len * 0.44, -bladeH * 0.5, len * 0.88, bladeH);
+  // 2. Gleaming 100%-reflectance polished silver optical face (upper half)
+  const faceY = -totalThick * 0.5;
+  const silverGrad = ctx.createLinearGradient(0, faceY, 0, faceY + faceThick);
+  silverGrad.addColorStop(0, '#FFFFFF');
+  silverGrad.addColorStop(0.55, PALETTE.mirrorHighlight);
+  silverGrad.addColorStop(1, '#94A3B8');
+  ctx.fillStyle = silverGrad;
+  ctx.fillRect(-len * 0.46, faceY + 0.5, len * 0.92, faceThick);
 
-  // Pure white specular mirror filament
+  // Sharp white specular edge line
   ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(-len * 0.38, -bladeH * 0.24, len * 0.76, Math.max(1, bladeH * 0.36));
+  ctx.fillRect(-len * 0.42, faceY + 0.6, len * 0.84, Math.max(1, faceThick * 0.34));
 
-  // Precision end-caps
-  const capW = Math.max(3, s * 0.065);
-  ctx.fillStyle = '#64748B';
-  ctx.fillRect(-len * 0.5, -thick * 0.58, capW, thick * 1.16);
-  ctx.fillRect(len * 0.5 - capW, -thick * 0.58, capW, thick * 1.16);
+  // 3. Solid heavy machined titanium end-clamps (clearly opaque vs half-mirror open pins)
+  const capW = Math.max(3.6, s * 0.078);
+  const capH = totalThick * 1.18;
+  ctx.fillStyle = '#475569';
+  ctx.fillRect(-len * 0.5 - 0.5, -capH * 0.5, capW, capH);
+  ctx.fillRect(len * 0.5 - capW + 0.5, -capH * 0.5, capW, capH);
+  ctx.fillStyle = '#CBD5E1';
+  ctx.fillRect(-len * 0.5 - 0.5, -capH * 0.5, capW, Math.max(1.2, capH * 0.22));
+  ctx.fillRect(len * 0.5 - capW + 0.5, -capH * 0.5, capW, Math.max(1.2, capH * 0.22));
 
   ctx.restore();
 }
 
 /**
- * Tunnel mirror / beam splitter ('/' or '\'): glowing translucent neon-cyan optical prism slab.
+ * Half mirror / 50:50 beam splitter ('/' or '\'):
+ * Translucent neon-cyan optical glass/prism plate with a crisp dashed internal slit,
+ * immediately signaling 50% transmission + 50% reflection.
  */
-function drawTunnelMirror(
+function drawHalfMirror(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
@@ -825,69 +925,84 @@ function drawTunnelMirror(
   orientation: 'slash' | 'backslash',
 ): void {
   const angle = orientation === 'slash' ? -Math.PI * 0.25 : Math.PI * 0.25;
-  const len = s * 0.74;
-  const thick = Math.max(7, s * 0.16);
+  const len = s * 0.76;
+  const thick = Math.max(7.2, s * 0.165);
 
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(angle);
 
+  // Translucent cyan optical glass prism slab
   const grad = ctx.createLinearGradient(0, -thick * 0.5, 0, thick * 0.5);
-  grad.addColorStop(0, 'rgba(34, 211, 238, 0.34)');
-  grad.addColorStop(0.5, 'rgba(207, 250, 254, 0.26)');
-  grad.addColorStop(1, 'rgba(34, 211, 238, 0.34)');
+  grad.addColorStop(0, 'rgba(34, 211, 238, 0.22)');
+  grad.addColorStop(0.5, 'rgba(207, 250, 254, 0.1)');
+  grad.addColorStop(1, 'rgba(34, 211, 238, 0.22)');
 
   ctx.shadowColor = 'rgba(34, 211, 238, 0.55)';
   ctx.shadowBlur = 7;
-  drawRoundedRectPath(ctx, -len * 0.5, -thick * 0.5, len, thick, 2);
+  drawRoundedRectPath(ctx, -len * 0.5, -thick * 0.5, len, thick, 2.2);
   ctx.fillStyle = grad;
   ctx.fill();
 
   ctx.strokeStyle = PALETTE.accent;
-  ctx.lineWidth = Math.max(1.3, s * 0.026);
+  ctx.lineWidth = Math.max(1.2, s * 0.024);
   ctx.stroke();
   ctx.shadowBlur = 0;
 
-  // Double refractive edge sheen
-  const edgeOffset = thick * 0.23;
-  ctx.strokeStyle = 'rgba(236, 254, 255, 0.85)';
-  ctx.lineWidth = Math.max(1, s * 0.018);
+  // Crisp dashed 50:50 beam-splitter dielectric slit along centerline
+  const dashOn = Math.max(4, len * 0.125);
+  const dashOff = Math.max(3, len * 0.095);
+  ctx.strokeStyle = '#ECFEFF';
+  ctx.lineWidth = Math.max(1.6, s * 0.032);
+  ctx.lineCap = 'butt';
+  ctx.setLineDash([dashOn, dashOff]);
+  ctx.beginPath();
+  ctx.moveTo(-len * 0.42, 0);
+  ctx.lineTo(len * 0.42, 0);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Delicate outer prism edge refractions
+  const edgeOffset = thick * 0.34;
+  ctx.strokeStyle = 'rgba(165, 243, 252, 0.48)';
+  ctx.lineWidth = 0.85;
   ctx.beginPath();
   ctx.moveTo(-len * 0.4, -edgeOffset);
   ctx.lineTo(len * 0.4, -edgeOffset);
+  ctx.moveTo(-len * 0.4, edgeOffset);
+  ctx.lineTo(len * 0.4, edgeOffset);
   ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(34, 211, 238, 0.72)';
-  ctx.lineWidth = Math.max(0.9, s * 0.016);
-  ctx.beginPath();
-  ctx.moveTo(-len * 0.36, edgeOffset);
-  ctx.lineTo(len * 0.36, edgeOffset);
-  ctx.stroke();
-
-  // Mounting pins
-  const pinR = Math.max(1.8, s * 0.036);
-  ctx.fillStyle = '#ECFEFF';
-  ctx.beginPath();
-  ctx.arc(-len * 0.5, 0, pinR, 0, Math.PI * 2);
-  ctx.arc(len * 0.5, 0, pinR, 0, Math.PI * 2);
-  ctx.fill();
+  // Hollow precision ring mount pins (contrasting solid end-clamps of normal mirror)
+  const pinR = Math.max(2.1, s * 0.042);
+  for (const px of [-len * 0.5, len * 0.5]) {
+    ctx.beginPath();
+    ctx.arc(px, 0, pinR, 0, Math.PI * 2);
+    ctx.fillStyle = '#0D121D';
+    ctx.fill();
+    ctx.strokeStyle = '#67E8F9';
+    ctx.lineWidth = Math.max(1.1, s * 0.022);
+    ctx.stroke();
+  }
 
   ctx.restore();
 }
 
 /**
- * Barrier plate ('barrier_plate_v' / 'barrier_plate_h'): glowing twin amber-gold & neon-cyan resonant rails.
+ * Placeable Barrier Plate ('barrier_plate_v' / 'barrier_plate_h'):
+ * Sleek optical potential-barrier frame matching standard V1 barrier physics
+ * (twin cyan/amber resonant crystal fins inside dark titanium clamp mounts).
  */
-function drawResonancePlate(
+function drawBarrierPlate(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
   s: number,
   orientation: 'v' | 'h',
 ): void {
-  const barLen = s * 0.68;
-  const barThick = Math.max(3.4, s * 0.072);
-  const gap = Math.max(3.8, s * 0.085);
+  const barLen = s * 0.72;
+  const barThick = Math.max(3.2, s * 0.068);
+  const gap = Math.max(4.0, s * 0.09);
 
   ctx.save();
   ctx.translate(cx, cy);
@@ -895,44 +1010,67 @@ function drawResonancePlate(
     ctx.rotate(Math.PI * 0.5);
   }
 
-  const bridgeW = gap + barThick * 1.4;
-  const bridgeH = Math.max(2.6, s * 0.052);
-  ctx.fillStyle = '#334155';
-  ctx.fillRect(-bridgeW * 0.5, -barLen * 0.36 - bridgeH * 0.5, bridgeW, bridgeH);
-  ctx.fillRect(-bridgeW * 0.5, barLen * 0.36 - bridgeH * 0.5, bridgeW, bridgeH);
-
+  // Translucent potential field sheet between the twin fins
+  const fieldW = gap + barThick * 2;
   ctx.fillStyle = 'rgba(34, 211, 238, 0.14)';
-  ctx.fillRect(-gap * 0.5, -barLen * 0.42, gap, barLen * 0.84);
+  ctx.fillRect(-fieldW * 0.5, -barLen * 0.46, fieldW, barLen * 0.92);
 
-  // Left bar: Amber Gold (#F59E0B)
+  // Subtle dashed center potential membrane
+  ctx.strokeStyle = 'rgba(165, 243, 252, 0.52)';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([2.5, 2.5]);
+  ctx.beginPath();
+  ctx.moveTo(0, -barLen * 0.42);
+  ctx.lineTo(0, barLen * 0.42);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Machined anodized optical top & bottom clamp caps
+  const clampW = fieldW + Math.max(3.6, s * 0.075);
+  const clampH = Math.max(3.8, s * 0.075);
+  for (const cyPos of [-barLen * 0.5, barLen * 0.5 - clampH]) {
+    drawRoundedRectPath(ctx, -clampW * 0.5, cyPos, clampW, clampH, 1.5);
+    ctx.fillStyle = '#253147';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+  }
+
+  // Left potential fin: Amber-gold resonance coupler
+  const finLen = barLen - clampH * 1.5;
   const leftX = -gap * 0.5 - barThick;
   ctx.shadowColor = 'rgba(245, 158, 11, 0.55)';
-  ctx.shadowBlur = 6;
-  drawRoundedRectPath(ctx, leftX, -barLen * 0.5, barThick, barLen, 1.8);
+  ctx.shadowBlur = 5;
+  drawRoundedRectPath(ctx, leftX, -finLen * 0.5, barThick, finLen, 1.4);
   ctx.fillStyle = PALETTE.copper;
   ctx.fill();
 
-  // Right bar: Neon Cyan (#22D3EE)
+  // Right potential fin: Neon-cyan barrier face
   const rightX = gap * 0.5;
-  ctx.shadowColor = 'rgba(34, 211, 238, 0.55)';
+  ctx.shadowColor = 'rgba(34, 211, 238, 0.6)';
   ctx.shadowBlur = 6;
-  drawRoundedRectPath(ctx, rightX, -barLen * 0.5, barThick, barLen, 1.8);
+  drawRoundedRectPath(ctx, rightX, -finLen * 0.5, barThick, finLen, 1.4);
   ctx.fillStyle = PALETTE.accent;
   ctx.fill();
   ctx.shadowBlur = 0;
 
   // Center harmonic tuning node
   ctx.beginPath();
-  ctx.arc(0, 0, Math.max(1.8, s * 0.036), 0, Math.PI * 2);
-  ctx.fillStyle = '#F8FAFC';
+  ctx.arc(0, 0, Math.max(2.0, s * 0.04), 0, Math.PI * 2);
+  ctx.fillStyle = '#0D121D';
   ctx.fill();
+  ctx.strokeStyle = '#F8FAFC';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
 
   ctx.restore();
 }
 
 /**
- * Phase shifter: dual-tone cyan <-> magenta crystal slab with luminous π glyph,
- * visually signaling its exact π phase inversion.
+ * Phase shifter ('phase_pi' vs 'phase_half_pi'):
+ * - phase_pi: Neon magenta/coral chamfered crystal + 180° half-turn arc + bold `π`
+ * - phase_half_pi: Neon emerald/mint chamfered crystal + 90° quarter-turn arc + crisp `π/2`
  */
 function drawPhaseShifter(
   ctx: CanvasRenderingContext2D,
@@ -941,7 +1079,8 @@ function drawPhaseShifter(
   s: number,
   mode: 'pi' | 'half_pi',
 ): void {
-  const half = s * 0.31;
+  const isHalf = mode === 'half_pi';
+  const half = s * 0.32;
   const chamfer = s * 0.095;
 
   ctx.save();
@@ -958,34 +1097,52 @@ function drawPhaseShifter(
   ctx.lineTo(-half, -half + chamfer);
   ctx.closePath();
 
-  const accentEnd = mode === 'pi' ? PALETTE.magenta : PALETTE.emerald;
+  const primary = isHalf ? PALETTE.emerald : PALETTE.magenta;
   const crystalGrad = ctx.createLinearGradient(-half, -half, half, half);
-  crystalGrad.addColorStop(0, 'rgba(34, 211, 238, 0.28)');
-  crystalGrad.addColorStop(0.5, 'rgba(15, 23, 42, 0.85)');
+  crystalGrad.addColorStop(
+    0,
+    isHalf ? 'rgba(52, 211, 153, 0.32)' : 'rgba(244, 63, 94, 0.3)',
+  );
+  crystalGrad.addColorStop(0.5, 'rgba(13, 20, 35, 0.88)');
   crystalGrad.addColorStop(
     1,
-    mode === 'pi' ? 'rgba(244, 63, 94, 0.34)' : 'rgba(52, 211, 153, 0.34)',
+    isHalf ? 'rgba(34, 211, 238, 0.26)' : 'rgba(190, 24, 93, 0.34)',
   );
   ctx.fillStyle = crystalGrad;
   ctx.fill();
 
   const strokeGrad = ctx.createLinearGradient(-half, -half, half, half);
-  strokeGrad.addColorStop(0, PALETTE.accent);
-  strokeGrad.addColorStop(1, accentEnd);
-  ctx.shadowColor = accentEnd;
+  strokeGrad.addColorStop(0, isHalf ? PALETTE.emerald : PALETTE.magenta);
+  strokeGrad.addColorStop(1, isHalf ? PALETTE.accent : '#FB7185');
+  ctx.shadowColor = primary;
   ctx.shadowBlur = 7;
   ctx.strokeStyle = strokeGrad;
   ctx.lineWidth = Math.max(1.6, s * 0.032);
   ctx.stroke();
   ctx.shadowBlur = 0;
 
-  const isHalf = mode === 'half_pi';
+  // Phase-angle geometric arc cue: 180° (π) vs 90° (π/2)
+  const arcR = half * 0.72;
+  ctx.strokeStyle = isHalf
+    ? 'rgba(110, 231, 183, 0.42)'
+    : 'rgba(253, 164, 175, 0.4)';
+  ctx.lineWidth = Math.max(1.1, s * 0.02);
+  ctx.beginPath();
+  if (isHalf) {
+    // 90° quarter arc (top-right quadrant)
+    ctx.arc(0, 0, arcR, -Math.PI * 0.5, 0);
+  } else {
+    // 180° half arc (top semicircle)
+    ctx.arc(0, 0, arcR, Math.PI, 0);
+  }
+  ctx.stroke();
+
   const fontSize = Math.max(
-    isHalf ? 9 : 12,
-    Math.min(isHalf ? 15 : 24, Math.round(s * (isHalf ? 0.23 : 0.36))),
+    isHalf ? 8.5 : 12,
+    Math.min(isHalf ? 13.5 : 22, Math.round(s * (isHalf ? 0.21 : 0.34))),
   );
   ctx.fillStyle = isHalf ? '#D1FAE5' : '#FCE7F3';
-  ctx.shadowColor = accentEnd;
+  ctx.shadowColor = primary;
   ctx.shadowBlur = 6;
   ctx.font = isHalf
     ? `700 ${fontSize}px ${FONT_STACK}`
@@ -997,16 +1154,38 @@ function drawPhaseShifter(
   ctx.restore();
 }
 
+/**
+ * Energy shifter ('energy_shifter'):
+ * Electric-violet diamond accelerator toggling E1 <-> E2, flaring brightly on transition.
+ */
 function drawEnergyShifter(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
   s: number,
+  triggered: boolean,
+  pulse: number,
+  toEnergy: EnergyLevel,
 ): void {
-  const r = s * 0.32;
+  const r = s * 0.34;
   ctx.save();
   ctx.translate(cx, cy);
 
+  // Active energy transition bloom aura
+  if (triggered && pulse > 0.02) {
+    const auraR = r * (1.45 + pulse * 0.45);
+    const auraRgb = toEnergy === 2 ? '167, 139, 250' : '34, 211, 238';
+    const aura = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, auraR);
+    aura.addColorStop(0, `rgba(255, 255, 255, ${(0.45 * pulse).toFixed(3)})`);
+    aura.addColorStop(0.45, `rgba(${auraRgb}, ${(0.42 * pulse).toFixed(3)})`);
+    aura.addColorStop(1, `rgba(${auraRgb}, 0)`);
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(0, 0, auraR, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Outer violet diamond housing
   ctx.beginPath();
   ctx.moveTo(0, -r);
   ctx.lineTo(r, 0);
@@ -1014,17 +1193,53 @@ function drawEnergyShifter(
   ctx.lineTo(-r, 0);
   ctx.closePath();
 
-  ctx.fillStyle = 'rgba(167, 139, 250, 0.18)';
+  const fillGrad = ctx.createLinearGradient(-r, -r, r, r);
+  fillGrad.addColorStop(0, 'rgba(167, 139, 250, 0.32)');
+  fillGrad.addColorStop(0.5, 'rgba(19, 17, 42, 0.88)');
+  fillGrad.addColorStop(1, 'rgba(34, 211, 238, 0.24)');
+  ctx.fillStyle = fillGrad;
   ctx.fill();
+
+  const rimColor =
+    triggered && pulse > 0.15
+      ? toEnergy === 2
+        ? '#E9D5FF'
+        : '#A5F3FC'
+      : PALETTE.violet;
   ctx.shadowColor = PALETTE.violet;
-  ctx.shadowBlur = 8;
-  ctx.strokeStyle = PALETTE.violet;
-  ctx.lineWidth = Math.max(1.6, s * 0.032);
+  ctx.shadowBlur = triggered ? 12 : 8;
+  ctx.strokeStyle = rimColor;
+  ctx.lineWidth = Math.max(1.7, s * 0.034);
   ctx.stroke();
   ctx.shadowBlur = 0;
 
-  const fontSize = Math.max(9, Math.min(15, Math.round(s * 0.24)));
-  ctx.fillStyle = '#F3E8FF';
+  // Inner concentric accelerator ring
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.56, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(196, 181, 253, 0.4)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Micro up/down energy chevrons at top & bottom tips
+  const tipOff = r * 0.72;
+  const chev = Math.max(2.2, s * 0.042);
+  ctx.strokeStyle = 'rgba(233, 213, 255, 0.78)';
+  ctx.lineWidth = 1.1;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-chev, -tipOff + chev * 0.65);
+  ctx.lineTo(0, -tipOff - chev * 0.35);
+  ctx.lineTo(chev, -tipOff + chev * 0.65);
+  ctx.moveTo(-chev, tipOff - chev * 0.65);
+  ctx.lineTo(0, tipOff + chev * 0.35);
+  ctx.lineTo(chev, tipOff - chev * 0.65);
+  ctx.stroke();
+
+  // Crisp center `E` glyph
+  const fontSize = Math.max(9, Math.min(14.5, Math.round(s * 0.22)));
+  ctx.fillStyle = '#F5F3FF';
+  ctx.shadowColor = PALETTE.violet;
+  ctx.shadowBlur = 5;
   ctx.font = `700 ${fontSize}px ${FONT_STACK}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
