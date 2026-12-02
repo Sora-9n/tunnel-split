@@ -28,17 +28,17 @@ function ToolIcon({ kind }: { readonly kind: InventoryKind }) {
             y1="22"
             x2="22"
             y2="6"
-            stroke="currentColor"
-            strokeWidth="3.2"
+            stroke="#64748B"
+            strokeWidth="4.2"
             strokeLinecap="round"
           />
           <line
-            x1="8.5"
+            x1="7.2"
             y1="22"
             x2="22"
-            y2="8.5"
-            stroke="#B8BDC9"
-            strokeWidth="1.4"
+            y2="7.2"
+            stroke="#E2E8F0"
+            strokeWidth="1.9"
             strokeLinecap="round"
           />
         </svg>
@@ -58,12 +58,12 @@ function ToolIcon({ kind }: { readonly kind: InventoryKind }) {
             y1="22"
             x2="22"
             y2="6"
-            stroke="#1B49C4"
+            stroke="#22D3EE"
             strokeWidth="2.8"
             strokeLinecap="round"
             strokeDasharray="3.5 3"
           />
-          <circle cx="14" cy="14" r="2.2" fill="#1B49C4" />
+          <circle cx="14" cy="14" r="2.4" fill="#22D3EE" />
         </svg>
       );
     case 'resonance':
@@ -77,20 +77,22 @@ function ToolIcon({ kind }: { readonly kind: InventoryKind }) {
           aria-hidden="true"
         >
           <line
-            x1="14"
-            y1="4"
-            x2="14"
-            y2="24"
-            stroke="#C8432B"
-            strokeWidth="3"
+            x1="11"
+            y1="4.5"
+            x2="11"
+            y2="23.5"
+            stroke="#F59E0B"
+            strokeWidth="2.8"
             strokeLinecap="round"
           />
-          <path
-            d="M8.5 8v12M19.5 8v12"
-            stroke="currentColor"
-            strokeWidth="1.5"
+          <line
+            x1="17"
+            y1="4.5"
+            x2="17"
+            y2="23.5"
+            stroke="#22D3EE"
+            strokeWidth="2.8"
             strokeLinecap="round"
-            strokeDasharray="2 2.5"
           />
         </svg>
       );
@@ -108,12 +110,12 @@ function ToolIcon({ kind }: { readonly kind: InventoryKind }) {
             cx="14"
             cy="14"
             r="9.5"
-            stroke="#1B49C4"
-            strokeWidth="2"
+            stroke="#F43F5E"
+            strokeWidth="1.9"
           />
           <path
             d="M9.5 10.5h9M11.8 10.5v7.5M16.2 10.5v6.2c0 .9.5 1.3 1.3 1.3"
-            stroke="currentColor"
+            stroke="#FCE7F3"
             strokeWidth="1.8"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -130,13 +132,8 @@ function ToolIcon({ kind }: { readonly kind: InventoryKind }) {
           fill="none"
           aria-hidden="true"
         >
-          <path
-            d="M3.5 14s4.2-6.5 10.5-6.5S24.5 14 24.5 14s-4.2 6.5-10.5 6.5S3.5 14 3.5 14z"
-            stroke="#C8432B"
-            strokeWidth="1.9"
-            strokeLinejoin="round"
-          />
-          <circle cx="14" cy="14" r="3.2" fill="currentColor" />
+          <circle cx="14" cy="14" r="8.5" stroke="#F59E0B" strokeWidth="2.4" />
+          <circle cx="14" cy="14" r="3" fill="#FEF3C7" />
         </svg>
       );
   }

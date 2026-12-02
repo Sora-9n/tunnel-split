@@ -1,16 +1,24 @@
+import { useEffect, useRef } from 'react';
 import {
+  COHERENT_TAG,
+  complexPhase,
   DEFAULT_DARK_MAX_INTENSITY,
   FLOAT_EPS,
+  type DetectorHit,
   type PlacedFixedCell,
   type SolveResult,
 } from '../engine';
+import { DECOHERENT_COLOR, phaseToNeonColor } from '../renderer';
 import type { StageDefinition } from '../stages';
+import { PALETTE } from '../styles/palette';
 
 export interface DetectorStripProps {
   readonly stage: StageDefinition;
   readonly solveResult: SolveResult | null;
   readonly isSimulating?: boolean;
   readonly liveIntensities?: Readonly<Record<string, number>>;
+  readonly currentTick?: number;
+  readonly reducedMotion?: boolean;
 }
 
 type DetectorCell = Extract<
@@ -26,11 +34,283 @@ function clampPercent(value: number): number {
   return Math.max(0, Math.min(100, Math.round(value * 100)));
 }
 
+interface WaveformSample {
+  readonly intensity: number;
+  readonly threshold: number;
+  readonly isDark: boolean;
+  readonly status: 'idle' | 'pass' | 'alert';
+  readonly hasMeasurement: boolean;
+  readonly phaseRad: number;
+  readonly isDecoherent: boolean;
+  readonly reducedMotion: boolean;
+}
+
+function derivePhaseInfo(
+  hits: readonly DetectorHit[],
+  currentTick: number | undefined,
+  isSimulating: boolean,
+): { phaseRad: number; isDecoherent: boolean } {
+  const activeHits =
+    isSimulating && currentTick !== undefined
+      ? hits.filter((h) => h.tick <= currentTick + FLOAT_EPS)
+      : hits;
+
+  if (activeHits.length === 0) {
+    return { phaseRad: 0, isDecoherent: false };
+  }
+
+  let hasDecoherent = false;
+  let sumRe = 0;
+  let sumIm = 0;
+  let strongest: DetectorHit = activeHits[0]!;
+
+  for (const h of activeHits) {
+    if (h.tag !== COHERENT_TAG) {
+      hasDecoherent = true;
+    } else {
+      sumRe += h.amp.re;
+      sumIm += h.amp.im;
+    }
+    if (h.intensity > strongest.intensity) {
+      strongest = h;
+    }
+  }
+
+  if (hasDecoherent) {
+    return { phaseRad: complexPhase(strongest.amp), isDecoherent: true };
+  }
+  const magSq = sumRe * sumRe + sumIm * sumIm;
+  if (magSq > 1e-6) {
+    return { phaseRad: Math.atan2(sumIm, sumRe), isDecoherent: false };
+  }
+  return { phaseRad: complexPhase(strongest.amp), isDecoherent: false };
+}
+
+/**
+ * Mini real-time oscilloscope canvas rendering threshold rails and phase-locked
+ * standing/traveling sinusoid or flatline convergence.
+ */
+function OscilloscopeScreen({ sample }: { readonly sample: WaveformSample }) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sampleRef = useRef<WaveformSample>(sample);
+  sampleRef.current = sample;
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) {
+      return;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return;
+    }
+
+    let rafId = 0;
+
+    const draw = (nowMs: number) => {
+      const s = sampleRef.current;
+      const rect = canvas.getBoundingClientRect();
+      const cssW = Math.max(120, Math.round(rect.width || 220));
+      const cssH = Math.max(36, Math.round(rect.height || 44));
+      const dpr = Math.max(
+        1,
+        Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2),
+      );
+      const pxW = Math.round(cssW * dpr);
+      const pxH = Math.round(cssH * dpr);
+      if (canvas.width !== pxW || canvas.height !== pxH) {
+        canvas.width = pxW;
+        canvas.height = pxH;
+      }
+
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      // 1. Deep oscilloscope phosphor screen background
+      ctx.fillStyle = '#070B12';
+      ctx.fillRect(0, 0, cssW, cssH);
+
+      const midY = cssH * 0.5;
+      const maxAmpPx = cssH * 0.39;
+
+      // 2. Faint phosphor graticule divisions
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.09)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      const vDivs = 6;
+      for (let i = 1; i < vDivs; i++) {
+        const gx = Math.round((cssW * i) / vDivs) + 0.5;
+        ctx.moveTo(gx, 0);
+        ctx.lineTo(gx, cssH);
+      }
+      ctx.moveTo(0, Math.round(midY) + 0.5);
+      ctx.lineTo(cssW, Math.round(midY) + 0.5);
+      ctx.stroke();
+
+      // 3. Target threshold reference rails (±sqrt(threshold))
+      const threshAmp = Math.sqrt(Math.max(0.02, Math.min(1, s.threshold))) * maxAmpPx;
+      const railColor = s.isDark
+        ? s.status === 'alert'
+          ? 'rgba(244, 63, 94, 0.55)'
+          : 'rgba(52, 211, 153, 0.35)'
+        : s.status === 'pass'
+          ? 'rgba(52, 211, 153, 0.48)'
+          : 'rgba(148, 163, 184, 0.3)';
+
+      ctx.strokeStyle = railColor;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(0, midY - threshAmp);
+      ctx.lineTo(cssW, midY - threshAmp);
+      ctx.moveTo(0, midY + threshAmp);
+      ctx.lineTo(cssW, midY + threshAmp);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 4. Determine waveform trace color & amplitude
+      const ampNorm = s.hasMeasurement
+        ? Math.sqrt(Math.max(0, Math.min(1.15, s.intensity)))
+        : 0;
+      const waveAmpPx = Math.min(maxAmpPx * 1.04, ampNorm * maxAmpPx);
+
+      let strokeHex: string = PALETTE.muted;
+      let strokeRgb = '148, 163, 184';
+      if (!s.hasMeasurement) {
+        strokeHex = 'rgba(148, 163, 184, 0.35)';
+      } else if (s.isDark) {
+        if (s.status === 'alert') {
+          strokeHex = PALETTE.magenta;
+          strokeRgb = '244, 63, 94';
+        } else {
+          strokeHex = PALETTE.emerald;
+          strokeRgb = '52, 211, 153';
+        }
+      } else if (s.isDecoherent) {
+        strokeHex = DECOHERENT_COLOR.hex;
+        strokeRgb = DECOHERENT_COLOR.rgb;
+      } else if (ampNorm > 0.02) {
+        const phaseCol = phaseToNeonColor(s.phaseRad);
+        strokeHex = phaseCol.hex;
+        strokeRgb = phaseCol.rgb;
+      }
+
+      const tSec = s.reducedMotion ? 0 : nowMs * 0.001;
+      const cycles = 3.5;
+
+      // 5. Draw live oscilloscope trace
+      const drawTrace = (phaseShift: number, width: number, alpha: number, glow: boolean) => {
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = strokeHex;
+        ctx.lineWidth = width;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        if (glow) {
+          ctx.shadowColor = strokeHex;
+          ctx.shadowBlur = 8;
+        }
+        ctx.beginPath();
+        const steps = Math.max(48, Math.floor(cssW / 2.5));
+        for (let i = 0; i <= steps; i++) {
+          const u = i / steps;
+          const x = u * cssW;
+          // Smooth window taper at left/right bezel edges
+          const windowEnv = Math.sin(u * Math.PI);
+          const env = 0.25 + 0.75 * Math.pow(windowEnv, 0.45);
+          let y = midY;
+          if (waveAmpPx > 0.4) {
+            if (s.isDecoherent) {
+              // Classical decoherent carrier: double-frequency shimmer envelope
+              const carrier =
+                Math.sin(u * Math.PI * 2 * cycles - tSec * 7.5 + phaseShift) * 0.72 +
+                Math.sin(u * Math.PI * 2 * (cycles * 1.6) + tSec * 5.2) * 0.28;
+              y = midY + carrier * waveAmpPx * env;
+            } else {
+              // Coherent standing/pulsing sine wave locked to arriving physical phase
+              const standingBeat = s.reducedMotion
+                ? 1
+                : 0.86 + 0.14 * Math.cos(tSec * 4.2);
+              const val = Math.sin(
+                u * Math.PI * 2 * cycles - tSec * 6.8 + s.phaseRad + phaseShift,
+              );
+              y = midY + val * waveAmpPx * env * standingBeat;
+            }
+          }
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      };
+
+      if (s.hasMeasurement && waveAmpPx > 0.4) {
+        // Subtle phosphor afterglow ghost trace
+        if (!s.reducedMotion) {
+          drawTrace(-0.5, 1.2, 0.26, false);
+        }
+        // Soft fill under envelope
+        ctx.save();
+        ctx.strokeStyle = `rgba(${strokeRgb}, 0.22)`;
+        ctx.lineWidth = 4.5;
+        drawTrace(0, 4.2, 0.24, false);
+        ctx.restore();
+        // Crisp primary luminous trace
+        drawTrace(0, 1.85, 0.96, true);
+      } else {
+        // Calm idle or dark-port 0% flatline convergence
+        ctx.save();
+        if (s.hasMeasurement && s.isDark && s.status === 'pass') {
+          ctx.shadowColor = PALETTE.emerald;
+          ctx.shadowBlur = 7;
+          ctx.strokeStyle = PALETTE.emerald;
+          ctx.lineWidth = 1.8;
+        } else {
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.34)';
+          ctx.lineWidth = 1.2;
+        }
+        ctx.beginPath();
+        ctx.moveTo(0, midY);
+        ctx.lineTo(cssW, midY);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.restore();
+
+      if (!s.reducedMotion && s.hasMeasurement && waveAmpPx > 0.4) {
+        rafId = window.requestAnimationFrame(draw);
+      }
+    };
+
+    draw(performance.now());
+
+    return () => {
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [
+    sample.hasMeasurement,
+    sample.intensity,
+    sample.isDark,
+    sample.isDecoherent,
+    sample.phaseRad,
+    sample.reducedMotion,
+    sample.status,
+    sample.threshold,
+  ]);
+
+  return <canvas ref={canvasRef} className="ts-osc-canvas" aria-hidden="true" />;
+}
+
 export function DetectorStrip({
   stage,
   solveResult,
   isSimulating = false,
   liveIntensities,
+  currentTick,
+  reducedMotion = false,
 }: DetectorStripProps) {
   const detectors = stage.board.cells.filter(isDetectorCell);
 
@@ -41,7 +321,7 @@ export function DetectorStrip({
   return (
     <section
       className="ts-detector-strip"
-      aria-label="検出器ゲージ一覧"
+      aria-label="リアルタイム・オシロスコープ波形モニター"
       aria-live="polite"
     >
       {detectors.map((cell) => {
@@ -77,16 +357,11 @@ export function DetectorStrip({
           }
         }
 
-        const statusLabel =
-          status === 'pass'
-            ? '達成'
-            : status === 'alert'
-              ? isDark
-                ? '漏洩検出'
-                : '強度不足'
-              : isSimulating
-                ? '計測中'
-                : '待機中';
+        const { phaseRad, isDecoherent } = derivePhaseInfo(
+          result?.hits ?? [],
+          currentTick,
+          isSimulating,
+        );
 
         const targetText = isDark ? `≤${targetPercent}%` : `≥${targetPercent}%`;
 
@@ -99,44 +374,44 @@ export function DetectorStrip({
           >
             <div className="ts-detector-head">
               <div className="ts-detector-id-group">
+                <span
+                  className={`ts-osc-led ts-osc-led--${status}`}
+                  aria-hidden="true"
+                />
                 <span className="ts-detector-id">{cell.id}</span>
                 <span className="ts-detector-kind">
-                  {isDark ? 'DARK PORT' : 'DETECTOR'}
+                  {isDark ? 'NULL' : 'OSC'} · {targetText}
                 </span>
               </div>
-              <span className={`ts-detector-status ts-detector-status--${status}`}>
-                {statusLabel}
-              </span>
-            </div>
-
-            <div className="ts-detector-metrics">
               <span className="ts-detector-value">
                 {hasMeasurement ? `${receivedPercent}%` : '—'}
               </span>
-              <span className="ts-detector-target">TARGET {targetText}</span>
             </div>
 
             <div
-              className="ts-detector-meter"
+              className="ts-osc-wrap"
               role="meter"
-              aria-label={`${cell.id} 受光強度`}
+              aria-label={`${cell.id} 波形モニター`}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={hasMeasurement ? receivedPercent : 0}
               aria-valuetext={
                 hasMeasurement
-                  ? `${receivedPercent}%（目標 ${targetText}）`
-                  : `未計測（目標 ${targetText}）`
+                  ? `${receivedPercent}%（基準 ${targetText}）`
+                  : `待機中（基準 ${targetText}）`
               }
             >
-              <div
-                className="ts-detector-meter-fill"
-                style={{ width: `${hasMeasurement ? receivedPercent : 0}%` }}
-              />
-              <div
-                className="ts-detector-meter-threshold"
-                style={{ left: `${targetPercent}%` }}
-                aria-hidden="true"
+              <OscilloscopeScreen
+                sample={{
+                  intensity: rawReceived,
+                  threshold,
+                  isDark,
+                  status,
+                  hasMeasurement,
+                  phaseRad,
+                  isDecoherent,
+                  reducedMotion,
+                }}
               />
             </div>
           </div>

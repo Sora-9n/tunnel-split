@@ -165,6 +165,7 @@ export function App() {
   const [liveIntensities, setLiveIntensities] = useState<
     Readonly<Record<string, number>> | undefined
   >(undefined);
+  const [currentTick, setCurrentTick] = useState<number | undefined>(undefined);
 
   const [reducedMotion, setReducedMotion] = useState<boolean>(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -280,6 +281,7 @@ export function App() {
     setPlaybackState('idle');
     setSolveResult(null);
     setLiveIntensities(undefined);
+    setCurrentTick(undefined);
     setClearModalOpen(false);
     playheadTickRef.current = 0;
     lastAudioTickRef.current = -1;
@@ -297,6 +299,7 @@ export function App() {
     setPlaybackState('running');
     setClearModalOpen(false);
     setLiveIntensities(computeLiveIntensities(result, 0));
+    setCurrentTick(0);
     playheadTickRef.current = 0;
     lastAudioTickRef.current = -1;
     rendererRef.current?.resetEffects();
@@ -514,6 +517,7 @@ export function App() {
 
           const live = computeLiveIntensities(cur.solveResult, currentIntTick);
           setLiveIntensities(live);
+          setCurrentTick(currentIntTick);
 
           const activeResonances = cur.solveResult.standingWaves.filter(
             (sw) => sw.tick <= currentIntTick,
@@ -526,6 +530,7 @@ export function App() {
           playheadTickRef.current = totalTicks + 1;
           setPlaybackState('completed');
           setLiveIntensities(undefined);
+          setCurrentTick(undefined);
           soundRef.current?.updateAmbient(
             cur.solveResult.resonanceCount,
             cur.solveResult.allDetectorsSatisfied ? 1 : 0,
@@ -1020,6 +1025,8 @@ export function App() {
           solveResult={solveResult}
           isSimulating={isSimulating}
           liveIntensities={liveIntensities}
+          currentTick={currentTick}
+          reducedMotion={reducedMotion}
         />
 
         <div className="ts-board-frame" ref={boardFrameRef}>

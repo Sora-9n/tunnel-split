@@ -1,5 +1,6 @@
 import type { InterferenceKind } from '../engine';
 import { PALETTE } from '../styles/palette';
+import { DECOHERENT_COLOR } from './phaseColor';
 import type { BoardMetrics } from './types';
 
 type RippleKind = InterferenceKind | 'observer';
@@ -12,12 +13,14 @@ interface RippleSlot {
   birthMs: number;
   durationMs: number;
   strength: number;
+  colorRgb: string;
 }
 
 interface ParticleSlot {
   active: boolean;
-  targetCellX: number;
-  targetCellY: number;
+  mode: 'converge' | 'dissipate';
+  originCellX: number;
+  originCellY: number;
   startAngle: number;
   angularSpeed: number;
   startRadiusCells: number;
@@ -28,15 +31,21 @@ interface ParticleSlot {
   color: string;
 }
 
-const MAX_RIPPLES = 48;
-const MAX_PARTICLES = 180;
+const MAX_RIPPLES = 56;
+const MAX_PARTICLES = 240;
 
 const CONVERGENCE_COLORS: readonly string[] = [
-  PALETTE.viridian,
+  PALETTE.emerald,
   PALETTE.accent,
-  PALETTE.board,
-  '#35A378',
-  '#EAE6DC',
+  '#E0F2FE',
+  '#6EE7B7',
+];
+
+const DISSIPATION_COLORS: readonly string[] = [
+  PALETTE.magenta,
+  '#FDA4AF',
+  '#94A3B8',
+  '#A78BFA',
 ];
 
 function clamp01(v: number): number {
@@ -44,8 +53,11 @@ function clamp01(v: number): number {
 }
 
 /**
- * Pooled transient visual effects manager for interference ripples/flashes,
- * observer pulses, and detector satisfaction convergence micro-particles.
+ * Pooled transient neon effects manager for:
+ * - High-luminance constructive flashes & amplification ripples
+ * - Destructive cancellation ripples + evaporating scatter particles
+ * - Amber-gold observer EM pulses
+ * - Emerald/cyan detector convergence micro-particles
  */
 export class EffectsPool {
   private readonly ripples: RippleSlot[] = [];
@@ -62,23 +74,25 @@ export class EffectsPool {
         cellY: 0,
         kind: 'constructive',
         birthMs: 0,
-        durationMs: 520,
+        durationMs: 560,
         strength: 1,
+        colorRgb: '34, 211, 238',
       });
     }
     for (let i = 0; i < MAX_PARTICLES; i++) {
       this.particles.push({
         active: false,
-        targetCellX: 0,
-        targetCellY: 0,
+        mode: 'converge',
+        originCellX: 0,
+        originCellY: 0,
         startAngle: 0,
         angularSpeed: 0,
         startRadiusCells: 0.7,
-        endRadiusCells: 0.24,
+        endRadiusCells: 0.22,
         birthMs: 0,
         durationMs: 650,
-        sizePx: 2.5,
-        color: PALETTE.viridian,
+        sizePx: 2.2,
+        color: PALETTE.emerald,
       });
     }
   }
@@ -100,19 +114,26 @@ export class EffectsPool {
     kind: InterferenceKind,
     nowMs: number,
     strength = 1,
+    colorRgb = '34, 211, 238',
+    reducedMotion = false,
   ): void {
     const slot = this.ripples[this.rippleCursor];
     this.rippleCursor = (this.rippleCursor + 1) % MAX_RIPPLES;
-    if (!slot) {
-      return;
+    if (slot) {
+      slot.active = true;
+      slot.cellX = cellX;
+      slot.cellY = cellY;
+      slot.kind = kind;
+      slot.birthMs = nowMs;
+      slot.durationMs = kind === 'constructive' ? 620 : 560;
+      slot.strength = Math.max(0.6, Math.min(1.5, strength));
+      slot.colorRgb = kind === 'destructive' ? '244, 63, 94' : colorRgb;
     }
-    slot.active = true;
-    slot.cellX = cellX;
-    slot.cellY = cellY;
-    slot.kind = kind;
-    slot.birthMs = nowMs;
-    slot.durationMs = kind === 'constructive' ? 540 : 480;
-    slot.strength = Math.max(0.5, Math.min(1.5, strength));
+
+    // Destructive interference spawns evaporating scatter mist particles
+    if (kind === 'destructive' && !reducedMotion) {
+      this.spawnDissipationBurst(cellX, cellY, nowMs);
+    }
   }
 
   public spawnObserverPulse(cellX: number, cellY: number, nowMs: number): void {
@@ -126,14 +147,11 @@ export class EffectsPool {
     slot.cellY = cellY;
     slot.kind = 'observer';
     slot.birthMs = nowMs;
-    slot.durationMs = 420;
+    slot.durationMs = 460;
     slot.strength = 1;
+    slot.colorRgb = DECOHERENT_COLOR.rgb;
   }
 
-  /**
-   * Spawns pooled ceramic / viridian / cobalt micro-particles spiraling into
-   * a detector ring when it transitions to satisfied.
-   */
   public spawnDetectorConvergence(
     cellX: number,
     cellY: number,
@@ -143,7 +161,7 @@ export class EffectsPool {
     if (reducedMotion) {
       return;
     }
-    const count = 18;
+    const count = 20;
     for (let i = 0; i < count; i++) {
       const slot = this.particles[this.particleCursor];
       this.particleCursor = (this.particleCursor + 1) % MAX_PARTICLES;
@@ -155,16 +173,50 @@ export class EffectsPool {
       const r3 = this.nextRand();
 
       slot.active = true;
-      slot.targetCellX = cellX;
-      slot.targetCellY = cellY;
+      slot.mode = 'converge';
+      slot.originCellX = cellX;
+      slot.originCellY = cellY;
       slot.startAngle = (i / count) * Math.PI * 2 + (r1 - 0.5) * 0.35;
-      slot.angularSpeed = (2.1 + r2 * 1.4) * (i % 2 === 0 ? 1 : -1);
-      slot.startRadiusCells = 0.62 + r1 * 0.38;
-      slot.endRadiusCells = 0.2 + r3 * 0.08;
-      slot.birthMs = nowMs + r2 * 70;
-      slot.durationMs = 520 + r3 * 240;
-      slot.sizePx = 1.8 + r1 * 2.1;
-      slot.color = CONVERGENCE_COLORS[i % CONVERGENCE_COLORS.length] ?? PALETTE.viridian;
+      slot.angularSpeed = (2.2 + r2 * 1.4) * (i % 2 === 0 ? 1 : -1);
+      slot.startRadiusCells = 0.65 + r1 * 0.36;
+      slot.endRadiusCells = 0.18 + r3 * 0.08;
+      slot.birthMs = nowMs + r2 * 65;
+      slot.durationMs = 520 + r3 * 220;
+      slot.sizePx = 1.6 + r1 * 2.0;
+      slot.color =
+        CONVERGENCE_COLORS[i % CONVERGENCE_COLORS.length] ?? PALETTE.emerald;
+    }
+  }
+
+  private spawnDissipationBurst(
+    cellX: number,
+    cellY: number,
+    nowMs: number,
+  ): void {
+    const count = 16;
+    for (let i = 0; i < count; i++) {
+      const slot = this.particles[this.particleCursor];
+      this.particleCursor = (this.particleCursor + 1) % MAX_PARTICLES;
+      if (!slot) {
+        continue;
+      }
+      const r1 = this.nextRand();
+      const r2 = this.nextRand();
+      const r3 = this.nextRand();
+
+      slot.active = true;
+      slot.mode = 'dissipate';
+      slot.originCellX = cellX;
+      slot.originCellY = cellY;
+      slot.startAngle = (i / count) * Math.PI * 2 + (r1 - 0.5) * 0.4;
+      slot.angularSpeed = (r2 - 0.5) * 1.1;
+      slot.startRadiusCells = 0.08 + r1 * 0.08;
+      slot.endRadiusCells = 0.45 + r3 * 0.42;
+      slot.birthMs = nowMs + r2 * 45;
+      slot.durationMs = 460 + r3 * 260;
+      slot.sizePx = 1.5 + r1 * 2.2;
+      slot.color =
+        DISSIPATION_COLORS[i % DISSIPATION_COLORS.length] ?? PALETTE.magenta;
     }
   }
 
@@ -209,58 +261,61 @@ export class EffectsPool {
 
       ctx.save();
       if (r.kind === 'constructive') {
-        // Brief cobalt constructive flash + crisp expanding cobalt ring
-        const maxR = cellSize * (0.58 * r.strength);
-        const radius = reducedMotion ? cellSize * 0.36 : cellSize * 0.1 + maxR * easeOut;
+        const maxR = cellSize * (0.68 * r.strength);
+        const radius = reducedMotion ? cellSize * 0.38 : cellSize * 0.1 + maxR * easeOut;
 
-        // Inner flash glow (decays quickly)
-        const flashAlpha = Math.max(0, 1 - t * 2.4) * 0.32;
+        // High-luminance neon constructive flash bloom
+        const flashAlpha = Math.max(0, 1 - t * 2.1) * 0.65;
         if (flashAlpha > 0.01) {
-          const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, cellSize * 0.42);
-          glow.addColorStop(0, `rgba(27, 73, 196, ${flashAlpha.toFixed(3)})`);
-          glow.addColorStop(1, 'rgba(27, 73, 196, 0)');
+          const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, cellSize * 0.58);
+          glow.addColorStop(0, `rgba(255, 255, 255, ${(flashAlpha * 0.85).toFixed(3)})`);
+          glow.addColorStop(0.35, `rgba(${r.colorRgb}, ${(flashAlpha * 0.72).toFixed(3)})`);
+          glow.addColorStop(1, `rgba(${r.colorRgb}, 0)`);
           ctx.fillStyle = glow;
           ctx.beginPath();
-          ctx.arc(cx, cy, cellSize * 0.42, 0, Math.PI * 2);
+          ctx.arc(cx, cy, cellSize * 0.58, 0, Math.PI * 2);
           ctx.fill();
         }
 
-        // Primary cobalt ring
+        // Primary neon amplification ring
+        ctx.shadowColor = `rgba(${r.colorRgb}, 0.85)`;
+        ctx.shadowBlur = 10;
         ctx.beginPath();
         ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(27, 73, 196, ${(0.82 * fade).toFixed(3)})`;
-        ctx.lineWidth = Math.max(1.2, (1 - t * 0.6) * 2.8);
+        ctx.strokeStyle = `rgba(${r.colorRgb}, ${(0.95 * fade).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1.4, (1 - t * 0.55) * 3.0);
         ctx.stroke();
 
-        // Secondary harmonic inner ring
-        if (!reducedMotion && t > 0.1) {
-          const innerR = Math.max(2, radius * 0.66);
+        // Secondary harmonic ring
+        if (!reducedMotion && t > 0.08) {
+          const innerR = Math.max(2, radius * 0.62);
+          ctx.shadowBlur = 0;
           ctx.beginPath();
           ctx.arc(cx, cy, innerR, 0, Math.PI * 2);
-          ctx.strokeStyle = `rgba(27, 73, 196, ${(0.38 * fade).toFixed(3)})`;
-          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = `rgba(255, 255, 255, ${(0.52 * fade).toFixed(3)})`;
+          ctx.lineWidth = 1.25;
           ctx.stroke();
         }
       } else if (r.kind === 'destructive') {
-        // Muted copper/graphite destructive cancellation ripple + subtle cross mark
-        const maxR = cellSize * 0.48;
+        // Destructive cancellation dashed neon-coral ring + null cross
+        const maxR = cellSize * 0.52;
         const radius = reducedMotion ? cellSize * 0.3 : cellSize * 0.14 + maxR * easeOut;
 
-        // Dashed muted graphite-copper cancellation ring
         ctx.beginPath();
         ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(85, 89, 102, ${(0.72 * fade).toFixed(3)})`;
-        ctx.lineWidth = Math.max(1.2, (1 - t * 0.5) * 2.2);
+        ctx.strokeStyle = `rgba(244, 63, 94, ${(0.82 * fade).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1.2, (1 - t * 0.45) * 2.2);
         ctx.setLineDash([4, 3]);
         ctx.stroke();
 
-        // Inner copper cancellation flash cross
         ctx.setLineDash([]);
-        const crossAlpha = Math.max(0, 1 - t * 1.6) * 0.78;
+        const crossAlpha = Math.max(0, 1 - t * 1.5) * 0.9;
         if (crossAlpha > 0.02) {
-          const arm = cellSize * (0.14 + (reducedMotion ? 0 : easeOut * 0.06));
-          ctx.strokeStyle = `rgba(200, 67, 43, ${crossAlpha.toFixed(3)})`;
-          ctx.lineWidth = 1.8;
+          const arm = cellSize * (0.14 + (reducedMotion ? 0 : easeOut * 0.07));
+          ctx.shadowColor = 'rgba(244, 63, 94, 0.75)';
+          ctx.shadowBlur = 8;
+          ctx.strokeStyle = `rgba(244, 63, 94, ${crossAlpha.toFixed(3)})`;
+          ctx.lineWidth = 2;
           ctx.lineCap = 'round';
           ctx.beginPath();
           ctx.moveTo(cx - arm, cy - arm);
@@ -272,21 +327,23 @@ export class EffectsPool {
       } else if (r.kind === 'partial') {
         const radius = reducedMotion
           ? cellSize * 0.3
-          : cellSize * 0.12 + cellSize * 0.42 * easeOut;
+          : cellSize * 0.12 + cellSize * 0.44 * easeOut;
         ctx.beginPath();
         ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(85, 89, 102, ${(0.55 * fade).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(${r.colorRgb}, ${(0.65 * fade).toFixed(3)})`;
         ctx.lineWidth = 1.6;
         ctx.stroke();
       } else {
-        // Observer trigger copper EM pulse
+        // Amber-gold observer EM pulse
         const radius = reducedMotion
           ? cellSize * 0.38
-          : cellSize * 0.26 + cellSize * 0.36 * easeOut;
+          : cellSize * 0.24 + cellSize * 0.38 * easeOut;
+        ctx.shadowColor = `rgba(${DECOHERENT_COLOR.rgb}, 0.75)`;
+        ctx.shadowBlur = 8;
         ctx.beginPath();
         ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(200, 67, 43, ${(0.75 * fade).toFixed(3)})`;
-        ctx.lineWidth = Math.max(1.2, 2.2 * (1 - t * 0.5));
+        ctx.strokeStyle = `rgba(${DECOHERENT_COLOR.rgb}, ${(0.85 * fade).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1.2, 2.3 * (1 - t * 0.5));
         ctx.stroke();
       }
 
@@ -315,41 +372,44 @@ export class EffectsPool {
       }
 
       const t = clamp01(elapsed / p.durationMs);
-      // Smooth spiral inward with cubic ease-in-out
-      const easeInOut = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      const ease =
+        p.mode === 'dissipate'
+          ? 1 - (1 - t) * (1 - t)
+          : t < 0.5
+            ? 2 * t * t
+            : 1 - Math.pow(-2 * t + 2, 2) / 2;
+
       const radiusPx =
-        (p.startRadiusCells + (p.endRadiusCells - p.startRadiusCells) * easeInOut) *
+        (p.startRadiusCells + (p.endRadiusCells - p.startRadiusCells) * ease) *
         cellSize;
       const angle = p.startAngle + p.angularSpeed * t;
 
-      const cx = originX + (p.targetCellX + 0.5) * cellSize;
-      const cy = originY + (p.targetCellY + 0.5) * cellSize;
+      const cx = originX + (p.originCellX + 0.5) * cellSize;
+      const cy = originY + (p.originCellY + 0.5) * cellSize;
       const px = cx + Math.cos(angle) * radiusPx;
       const py = cy + Math.sin(angle) * radiusPx;
 
-      // Fade in quickly, settle into detector ring cleanly
-      const alpha = t < 0.18 ? t / 0.18 : 1 - (t - 0.18) / 0.82;
-      const size = p.sizePx * (1 - t * 0.45);
+      const alpha =
+        p.mode === 'dissipate'
+          ? (1 - t) * (1 - t * 0.4)
+          : t < 0.16
+            ? t / 0.16
+            : 1 - (t - 0.16) / 0.84;
+      const size = p.sizePx * (1 - t * 0.5);
 
       ctx.save();
       ctx.globalAlpha = clamp01(alpha) * 0.92;
+      ctx.shadowColor = p.color;
+      ctx.shadowBlur = p.mode === 'dissipate' ? 6 : 8;
       ctx.fillStyle = p.color;
       ctx.beginPath();
-      ctx.arc(px, py, Math.max(0.8, size), 0, Math.PI * 2);
+      ctx.arc(px, py, Math.max(0.75, size), 0, Math.PI * 2);
       ctx.fill();
-
-      // Tiny crisp rim on bright ceramic micro-particles for contrast on light board
-      if (p.color === PALETTE.board || p.color === '#EAE6DC') {
-        ctx.strokeStyle = 'rgba(15, 122, 82, 0.45)';
-        ctx.lineWidth = 0.7;
-        ctx.stroke();
-      }
       ctx.restore();
     }
   }
 
   private nextRand(): number {
-    // Fast deterministic LCG
     this.particleSeed = (this.particleSeed * 1664525 + 1013904223) >>> 0;
     return this.particleSeed / 4294967296;
   }

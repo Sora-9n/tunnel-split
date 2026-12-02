@@ -9,6 +9,7 @@ import {
   isInBounds,
   type Coord,
   type Dir,
+  type InterferenceEvent,
   type PlacedFixedCell,
   type PlacedPiece,
   type ResonanceGridView,
@@ -19,6 +20,7 @@ import {
 import { PALETTE } from '../styles/palette';
 import { BoardStaticCache } from './boardCache';
 import { EffectsPool } from './particles';
+import { DECOHERENT_COLOR, phaseToNeonColor } from './phaseColor';
 import {
   drawDarkDetector,
   drawDetector,
@@ -33,7 +35,8 @@ import {
 } from './pieceDraw';
 import type { BoardMetrics, RenderState } from './types';
 
-const FONT_STACK = "'Inter', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif";
+const FONT_STACK =
+  "ui-monospace, 'SFMono-Regular', 'Inter', 'Noto Sans JP', monospace";
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -93,7 +96,9 @@ function drawPillRect(
 
 /**
  * Rich HTML5 Canvas 2D renderer for TUNNEL SPLIT.
- * Strictly architectural ceramic × cobalt × copper visual language.
+ * Minimal Dark & Neon Optical Lab aesthetic with always-on phase color shifting,
+ * spatially phase-synchronized sine waves, Δφ=0 / Δφ=π interference markers,
+ * amber-gold decoherent particle streams, and precision PHASE VIEW overlay.
  */
 export class TunnelSplitRenderer {
   private readonly canvas: HTMLCanvasElement;
@@ -105,7 +110,6 @@ export class TunnelSplitRenderer {
   private cssHeight = 1;
   private metrics: BoardMetrics;
 
-  // Effect trigger tracking across frames
   private lastSolveResult: SolveResult | null = null;
   private lastPlayheadTick = -1;
   private readonly firedInterferenceIndices = new Set<number>();
@@ -118,7 +122,13 @@ export class TunnelSplitRenderer {
     this.ctx = canvas.getContext('2d');
     const initialW = Math.max(1, canvas.clientWidth || canvas.width || 640);
     const initialH = Math.max(1, canvas.clientHeight || canvas.height || 420);
-    this.metrics = this.computeMetrics(initialW, initialH, this.getDevicePixelRatio(), GRID_COLS, GRID_ROWS);
+    this.metrics = this.computeMetrics(
+      initialW,
+      initialH,
+      this.getDevicePixelRatio(),
+      GRID_COLS,
+      GRID_ROWS,
+    );
     this.resize(initialW, initialH);
   }
 
@@ -194,7 +204,6 @@ export class TunnelSplitRenderer {
     const cols = state.board.cols ?? GRID_COLS;
     const rows = state.board.rows ?? GRID_ROWS;
 
-    // Recompute layout if board dimensions or DPR changed
     const currentDpr = this.getDevicePixelRatio();
     if (
       this.metrics.cols !== cols ||
@@ -207,28 +216,32 @@ export class TunnelSplitRenderer {
         this.canvas.width = pixelW;
         this.canvas.height = pixelH;
       }
-      this.metrics = this.computeMetrics(this.cssWidth, this.cssHeight, currentDpr, cols, rows);
+      this.metrics = this.computeMetrics(
+        this.cssWidth,
+        this.cssHeight,
+        currentDpr,
+        cols,
+        rows,
+      );
     }
 
     const ctx = this.ctx;
     const metrics = this.metrics;
 
-    // Synchronize transient effect state with solveResult and playheadTick
     this.syncTransientEffects(state, nowMs);
 
     ctx.save();
     ctx.setTransform(metrics.dpr, 0, 0, metrics.dpr, 0, 0);
 
-    // 1. Static cached ceramic board (outer table, speckle, coordinates, grout, walls, thick barriers)
+    // 1. Static cached dark optical bench
     this.boardCache.draw(ctx, state.board, metrics);
 
-    // Build lookup maps matching solver precedence for resonance guides & pieces
     const { fixedCells, pieces, gridView } = this.buildBoardMaps(state);
 
-    // 2. Resonance space guides for placed/fixed & hovered/dragged resonance plates
+    // 2. Resonance cavity guides
     this.renderResonanceGuides(ctx, state, pieces, gridView, metrics, nowMs);
 
-    // 3. Selection brackets and placement cell highlight
+    // 3. Selection brackets & placement highlight
     if (state.selectedCell && isInBounds(state.selectedCell.x, state.selectedCell.y, cols, rows)) {
       const center = this.cellCenter(state.selectedCell.x, state.selectedCell.y);
       drawSelectedCellFrame(
@@ -245,9 +258,18 @@ export class TunnelSplitRenderer {
       const hc = state.dragPreview.hoverCell;
       if (isInBounds(hc.x, hc.y, cols, rows)) {
         const center = this.cellCenter(hc.x, hc.y);
-        drawPlacementCellHighlight(ctx, center.x, center.y, metrics.cellSize, state.dragPreview.valid);
+        drawPlacementCellHighlight(
+          ctx,
+          center.x,
+          center.y,
+          metrics.cellSize,
+          state.dragPreview.valid,
+        );
       }
-    } else if (state.hoverPreview && isInBounds(state.hoverPreview.x, state.hoverPreview.y, cols, rows)) {
+    } else if (
+      state.hoverPreview &&
+      isInBounds(state.hoverPreview.x, state.hoverPreview.y, cols, rows)
+    ) {
       const center = this.cellCenter(state.hoverPreview.x, state.hoverPreview.y);
       drawPlacementCellHighlight(
         ctx,
@@ -258,34 +280,53 @@ export class TunnelSplitRenderer {
       );
     }
 
-    // 4. Active standing wave envelopes inside 1-tile resonance cavities
+    // 4. Active standing wave envelopes in 1-tile resonance cavities
     if (state.solveResult && state.playbackState !== 'idle') {
-      this.renderStandingWaves(ctx, state.solveResult, state.playheadTick, metrics, nowMs, state.reducedMotion);
+      this.renderStandingWaves(
+        ctx,
+        state.solveResult,
+        state.playheadTick,
+        metrics,
+        nowMs,
+        state.reducedMotion,
+      );
     }
 
-    // 5. Animated quantum coherent & decoherent observer beams
+    // 5. Phase-colored coherent waves & amber-gold decoherent particle streams
     if (state.solveResult && state.playbackState !== 'idle') {
-      this.renderWaveSegments(ctx, state.solveResult, state.playheadTick, metrics, nowMs, state.reducedMotion);
+      this.renderWaveSegments(
+        ctx,
+        state.solveResult,
+        state.playheadTick,
+        metrics,
+        nowMs,
+        state.reducedMotion,
+      );
     }
 
-    // 6. Live fixed optical cells (emitter, detector, dark_detector, intensity_gate)
+    // 6. Live fixed optical cells
     this.renderDynamicFixedCells(ctx, state, fixedCells, metrics, nowMs);
 
-    // 7. Board optical pieces (fixedPieces + placedPieces)
+    // 7. Optical pieces
     this.renderPieces(ctx, state, pieces, metrics, nowMs);
 
-    // 8. Hover ghost piece or drag snap preview inside target cell
+    // 8. Hover / snap ghost
     this.renderPlacementGhost(ctx, state, metrics, nowMs);
 
-    // 9. Transient interference flashes/ripples, observer pulses & detector convergence particles
+    // 9. Neon interference flashes/ripples, dissipation mist & detector convergence particles
     this.effects.render(ctx, metrics, nowMs, state.reducedMotion);
 
-    // 10. Phase View overlay (phase badges & directional phase arrows)
+    // 10. Always-on subtle interference diagnostic pills (Δφ=0 / Δφ=π)
+    if (state.solveResult && state.playbackState !== 'idle') {
+      this.renderInterferenceMarkers(ctx, state.solveResult, state.playheadTick, metrics);
+    }
+
+    // 11. Precision Analysis Mode (PHASE VIEW): phase angle pills & wavefront ticks
     if (state.phaseView && state.solveResult && state.playbackState !== 'idle') {
       this.renderPhaseOverlay(ctx, state.solveResult, state.playheadTick, metrics);
     }
 
-    // 11. Floating smoothly lifted dragged piece on top
+    // 12. Lifted dragged piece
     if (state.dragPreview) {
       this.renderDraggedPiece(ctx, state.dragPreview, metrics, nowMs, state.reducedMotion);
     }
@@ -320,7 +361,6 @@ export class TunnelSplitRenderer {
     const boardWidth = cellSize * cols;
     const boardHeight = cellSize * rows;
 
-    // Center the full (labels + board) composition comfortably inside the canvas
     const totalW = marginLeft + boardWidth + padRight;
     const totalH = marginTop + boardHeight + padBottom;
     const offsetX = Math.floor((cssWidth - totalW) * 0.5);
@@ -378,7 +418,6 @@ export class TunnelSplitRenderer {
       }
     }
 
-    // For resonance guide checks, exclude the piece currently being dragged from its origin
     let resonancePieces: ReadonlyMap<string, PlacedPiece> = pieces;
     if (state.dragPreview) {
       const dragKey = cellKey(state.dragPreview.from.x, state.dragPreview.from.y);
@@ -419,21 +458,35 @@ export class TunnelSplitRenderer {
 
     const tick = state.playheadTick;
 
-    // 1. Trigger interference flashes & ripples when crossing event ticks
+    // 1. Interference flashes & dissipation bursts
     for (let i = 0; i < solve.interferenceEvents.length; i++) {
       const ev = solve.interferenceEvents[i];
       if (!ev || ev.tick > tick || this.firedInterferenceIndices.has(i)) {
         continue;
       }
       this.firedInterferenceIndices.add(i);
-      // Only spawn visual burst if playhead is reasonably near the event tick
       if (tick - ev.tick <= 1.6) {
-        const strength = Math.max(0.7, Math.min(1.4, Math.sqrt(Math.max(ev.outputIntensity, 0.4))));
-        this.effects.spawnInterference(ev.x, ev.y, ev.kind, nowMs, strength);
+        const strength = Math.max(
+          0.7,
+          Math.min(1.4, Math.sqrt(Math.max(ev.outputIntensity, 0.4))),
+        );
+        const phaseCol =
+          ev.kind === 'destructive'
+            ? '244, 63, 94'
+            : phaseToNeonColor(complexPhase(ev.outputAmp)).rgb;
+        this.effects.spawnInterference(
+          ev.x,
+          ev.y,
+          ev.kind,
+          nowMs,
+          strength,
+          phaseCol,
+          state.reducedMotion,
+        );
       }
     }
 
-    // 2. Trigger observer EM pulse ripples
+    // 2. Observer amber pulses
     for (let i = 0; i < solve.observerEvents.length; i++) {
       const ev = solve.observerEvents[i];
       if (!ev || ev.tick > tick || this.firedObserverIndices.has(i)) {
@@ -445,7 +498,7 @@ export class TunnelSplitRenderer {
       }
     }
 
-    // 3. Trigger detector convergence micro-particles on transition to satisfied
+    // 3. Detector convergence particles
     for (const det of Object.values(solve.detectors)) {
       if (this.satisfiedDetectorIds.has(det.id)) {
         continue;
@@ -457,7 +510,6 @@ export class TunnelSplitRenderer {
           this.effects.spawnDetectorConvergence(det.x, det.y, nowMs, state.reducedMotion);
         }
       } else {
-        // Dark detector celebrates satisfaction upon completion with 0% excess hit
         if (state.playbackState === 'completed' && received - FLOAT_EPS <= det.threshold) {
           this.satisfiedDetectorIds.add(det.id);
           this.effects.spawnDetectorConvergence(det.x, det.y, nowMs, state.reducedMotion);
@@ -522,7 +574,6 @@ export class TunnelSplitRenderer {
       ? cellKey(state.dragPreview.from.x, state.dragPreview.from.y)
       : null;
 
-    // Placed & fixed resonance plates
     for (const [key, piece] of pieces.entries()) {
       if (key === dragOriginKey) {
         continue;
@@ -532,7 +583,6 @@ export class TunnelSplitRenderer {
       }
     }
 
-    // Active drag hover preview resonance guide
     if (
       state.dragPreview &&
       state.dragPreview.hoverCell &&
@@ -568,7 +618,6 @@ export class TunnelSplitRenderer {
     nowMs: number,
     reducedMotion: boolean,
   ): void {
-    // Deduplicate active standing waves per cavity cell (keep strongest active intensity)
     const activeByCavity = new Map<string, StandingWaveEvent>();
     for (const sw of solve.standingWaves) {
       if (sw.tick > playheadTick) {
@@ -584,15 +633,16 @@ export class TunnelSplitRenderer {
     const s = metrics.cellSize;
     for (const sw of activeByCavity.values()) {
       const center = this.cellCenter(sw.x, sw.y);
-      const entryT = clamp((playheadTick - sw.tick) * 2.2, 0.15, 1);
+      const entryT = clamp((playheadTick - sw.tick) * 2.2, 0.2, 1);
       const isCoherent = sw.tag === COHERENT_TAG;
-      const primaryRgb = isCoherent ? '27, 73, 196' : '200, 67, 43';
-      const accentHex = isCoherent ? PALETTE.copper : PALETTE.accent;
+      const phaseColor = isCoherent
+        ? phaseToNeonColor(complexPhase(sw.amp))
+        : DECOHERENT_COLOR;
 
       const spanHalf = s * 0.54;
-      const maxAmp = clamp(Math.sqrt(sw.intensity) * s * 0.25, s * 0.1, s * 0.27) * entryT;
+      const maxAmp = clamp(Math.sqrt(sw.intensity) * s * 0.26, s * 0.12, s * 0.28) * entryT;
       const osc = reducedMotion ? 1 : Math.cos(nowMs * 0.011 + complexPhase(sw.amp));
-      const halfWaves = 2; // 2 antinodes + 3 crisp nodes (ends + center)
+      const halfWaves = 2;
       const samples = 28;
 
       ctx.save();
@@ -601,7 +651,7 @@ export class TunnelSplitRenderer {
         ctx.rotate(Math.PI * 0.5);
       }
 
-      // Soft resonant cavity fill between upper & lower static envelope bounds
+      // Luminous cavity standing-wave envelope fill
       ctx.beginPath();
       for (let i = 0; i <= samples; i++) {
         const u = i / samples;
@@ -617,12 +667,12 @@ export class TunnelSplitRenderer {
         ctx.lineTo(px, py);
       }
       ctx.closePath();
-      ctx.fillStyle = `rgba(${primaryRgb}, ${(0.11 * entryT).toFixed(3)})`;
+      ctx.fillStyle = `rgba(${phaseColor.rgb}, ${(0.14 * entryT).toFixed(3)})`;
       ctx.fill();
 
-      // Static dashed harmonic envelope boundary (always visible for geometric clarity)
-      ctx.strokeStyle = `rgba(${primaryRgb}, ${(0.34 * entryT).toFixed(3)})`;
-      ctx.lineWidth = 1.1;
+      // Dashed harmonic envelope boundary
+      ctx.strokeStyle = `rgba(${phaseColor.rgb}, ${(0.38 * entryT).toFixed(3)})`;
+      ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
       for (const sign of [1, -1]) {
         ctx.beginPath();
@@ -637,7 +687,9 @@ export class TunnelSplitRenderer {
       }
       ctx.setLineDash([]);
 
-      // Oscillating standing wave dual curves (+osc and -osc)
+      // Neon oscillating standing wave dual curves
+      ctx.shadowColor = phaseColor.hex;
+      ctx.shadowBlur = 10;
       for (const sign of [1, -1]) {
         ctx.beginPath();
         for (let i = 0; i <= samples; i++) {
@@ -647,37 +699,24 @@ export class TunnelSplitRenderer {
           if (i === 0) ctx.moveTo(px, py);
           else ctx.lineTo(px, py);
         }
-        ctx.strokeStyle = sign === 1 ? `rgba(${primaryRgb}, 0.92)` : `rgba(${primaryRgb}, 0.45)`;
-        ctx.lineWidth = sign === 1 ? Math.max(1.8, s * 0.04) : Math.max(1.2, s * 0.024);
+        ctx.strokeStyle =
+          sign === 1 ? phaseColor.hex : `rgba(${phaseColor.rgb}, 0.45)`;
+        ctx.lineWidth = sign === 1 ? Math.max(2, s * 0.042) : Math.max(1.2, s * 0.024);
         ctx.stroke();
       }
+      ctx.shadowBlur = 0;
 
-      // Antinode subtle vertical resonance bars (copper/cobalt highlight)
-      for (let k = 0; k < halfWaves; k++) {
-        const uAnti = (k + 0.5) / halfWaves;
-        const ax = -spanHalf + uAnti * spanHalf * 2;
-        const ay = Math.abs(osc) * maxAmp * 0.85;
-        ctx.strokeStyle = accentHex;
-        ctx.globalAlpha = 0.45 * entryT;
-        ctx.lineWidth = 1.25;
-        ctx.beginPath();
-        ctx.moveTo(ax, -ay);
-        ctx.lineTo(ax, ay);
-        ctx.stroke();
-      }
-      ctx.globalAlpha = 1;
-
-      // Crisp standing-wave node markers (zero crossings)
+      // Crisp luminous nodes
       const nodeR = Math.max(2.2, s * 0.045);
       for (let k = 0; k <= halfWaves; k++) {
         const uNode = k / halfWaves;
         const nx = -spanHalf + uNode * spanHalf * 2;
         ctx.beginPath();
         ctx.arc(nx, 0, nodeR, 0, Math.PI * 2);
-        ctx.fillStyle = PALETTE.board;
+        ctx.fillStyle = phaseColor.coreHex;
         ctx.fill();
-        ctx.strokeStyle = isCoherent ? PALETTE.accent : PALETTE.copper;
-        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = phaseColor.hex;
+        ctx.lineWidth = 1.2;
         ctx.stroke();
       }
 
@@ -693,7 +732,6 @@ export class TunnelSplitRenderer {
     nowMs: number,
     reducedMotion: boolean,
   ): void {
-    // Draw coherent cobalt waves first, then decoherent copper streams on top
     const decoherent: Array<{ seg: WaveSegment; progress: number }> = [];
 
     for (const seg of solve.segments) {
@@ -716,6 +754,14 @@ export class TunnelSplitRenderer {
     }
   }
 
+  /**
+   * Always-on phase-colored coherent neon wave:
+   * - Color shifts continuously with φ = atan2(im, re):
+   *   0 = Neon Cyan (#22D3EE), +π/2 = Emerald (#34D399), π = Magenta/Coral (#F43F5E), -π/2 = Violet (#A78BFA).
+   * - Wavelength = 1 tile (`cellSize`), so k = 2π / cellSize guarantees seamless C¹ crest/trough
+   *   alignment across tile boundaries and physically faithful crest-to-crest (in-phase) vs
+   *   crest-to-trough (anti-phase) collision at interference junctions.
+   */
   private drawCoherentSegment(
     ctx: CanvasRenderingContext2D,
     seg: WaveSegment,
@@ -743,98 +789,97 @@ export class TunnelSplitRenderer {
 
     const s = metrics.cellSize;
     const sqrtInt = Math.sqrt(Math.max(0.01, seg.intensity));
-    const coreWidth = clamp(sqrtInt * s * 0.088, 1.7, s * 0.145);
+    const coreWidth = clamp(sqrtInt * s * 0.068, 1.6, s * 0.115);
     const isTunnel = seg.kind === 'tunnel';
+
+    const physPhase = complexPhase(seg.amp);
+    const color = phaseToNeonColor(physPhase);
 
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // Outer soft cobalt optical aura
-    ctx.strokeStyle = isTunnel
-      ? 'rgba(27, 73, 196, 0.14)'
-      : 'rgba(27, 73, 196, 0.2)';
-    ctx.lineWidth = coreWidth * 2.55;
+    // 1. Subtle straight optical axis reference line so wave crests & troughs stand out sharply
+    ctx.strokeStyle = `rgba(${color.rgb}, ${isTunnel ? 0.14 : 0.22})`;
+    ctx.lineWidth = Math.max(1, coreWidth * 0.42);
     ctx.beginPath();
     ctx.moveTo(start.x, start.y);
     ctx.lineTo(hx, hy);
     ctx.stroke();
 
-    if (reducedMotion) {
-      // Clean static straight cobalt beam
-      ctx.strokeStyle = isTunnel ? 'rgba(27, 73, 196, 0.65)' : PALETTE.accent;
-      ctx.lineWidth = coreWidth;
-      ctx.beginPath();
-      ctx.moveTo(start.x, start.y);
-      ctx.lineTo(hx, hy);
-      ctx.stroke();
-    } else {
-      // Crisp central cobalt beam core
-      ctx.strokeStyle = isTunnel ? 'rgba(27, 73, 196, 0.55)' : PALETTE.accent;
-      ctx.lineWidth = coreWidth * 0.82;
-      ctx.beginPath();
-      ctx.moveTo(start.x, start.y);
-      ctx.lineTo(hx, hy);
-      ctx.stroke();
+    // 2. Spatially phase-locked sinusoidal wave (exact 1 full wavelength per cell -> k = 2π / s)
+    const wavelength = Math.max(18, s);
+    const k = (Math.PI * 2) / wavelength;
+    const waveTime = reducedMotion ? 0 : nowMs * 0.0085;
+    const waveAmp = clamp(sqrtInt * s * 0.145, 3.0, s * 0.2);
+    const steps = Math.max(12, Math.ceil(len / 2.5));
 
-      // Subtle flowing quantum sine-wave modulation phase-locked to complexPhase(seg.amp)
-      const waveAmp = clamp(sqrtInt * s * 0.055, 1.3, s * 0.085);
-      const wavelength = Math.max(18, s * 0.62);
-      const k = (Math.PI * 2) / wavelength;
-      const phaseOffset = complexPhase(seg.amp) - nowMs * 0.009;
-      const steps = Math.max(8, Math.ceil(len / 3.5));
-
-      ctx.strokeStyle = isTunnel
-        ? 'rgba(77, 127, 255, 0.55)'
-        : 'rgba(27, 73, 196, 0.78)';
-      ctx.lineWidth = Math.max(1.25, coreWidth * 0.44);
+    const traceSinePath = (): void => {
       ctx.beginPath();
       for (let i = 0; i <= steps; i++) {
         const dist = (len * i) / steps;
-        // Taper subtly at start/end for clean optical continuity across corners
-        const edgeFade = Math.sin(Math.min(1, dist / (s * 0.22)) * Math.PI * 0.5);
-        const offset = Math.sin(dist * k + phaseOffset) * waveAmp * edgeFade;
+        const offset = Math.sin(dist * k - waveTime + physPhase) * waveAmp;
         const px = start.x + ux * dist + nx * offset;
         const py = start.y + uy * dist + ny * offset;
         if (i === 0) ctx.moveTo(px, py);
         else ctx.lineTo(px, py);
       }
+    };
+
+    // Wide neon bloom aura along the sine waveform
+    traceSinePath();
+    ctx.strokeStyle = `rgba(${color.rgb}, ${isTunnel ? 0.18 : 0.28})`;
+    ctx.lineWidth = coreWidth * 3.1;
+    ctx.stroke();
+
+    // Vivid neon phase-colored wave body
+    ctx.shadowColor = color.hex;
+    ctx.shadowBlur = isTunnel ? 6 : 12;
+    traceSinePath();
+    ctx.strokeStyle = isTunnel ? `rgba(${color.rgb}, 0.72)` : color.hex;
+    ctx.lineWidth = coreWidth * 0.96;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    // Bright hot inner filament along the sine curve
+    if (!isTunnel) {
+      traceSinePath();
+      ctx.strokeStyle = color.coreHex;
+      ctx.globalAlpha = 0.75;
+      ctx.lineWidth = Math.max(0.9, coreWidth * 0.32);
       ctx.stroke();
+      ctx.globalAlpha = 1;
     }
 
-    // Specular porcelain-cobalt centerline highlight on strong coherent beams
-    if (!isTunnel && seg.intensity >= 0.45) {
-      ctx.strokeStyle = 'rgba(252, 251, 248, 0.42)';
-      ctx.lineWidth = Math.max(0.8, coreWidth * 0.22);
-      ctx.beginPath();
-      ctx.moveTo(start.x, start.y);
-      ctx.lineTo(hx, hy);
-      ctx.stroke();
-    }
-
-    // Crisp leading wavefront tip bead while traveling
+    // Leading luminous photon wavefront bead while propagating
     if (progress < 0.999) {
-      const tipR = Math.max(2.6, coreWidth * 0.92);
-      const tipGlow = ctx.createRadialGradient(hx, hy, 0, hx, hy, tipR * 2.4);
-      tipGlow.addColorStop(0, 'rgba(27, 73, 196, 0.65)');
-      tipGlow.addColorStop(1, 'rgba(27, 73, 196, 0)');
+      const headOffset = Math.sin(len * k - waveTime + physPhase) * waveAmp;
+      const tipX = hx + nx * headOffset;
+      const tipY = hy + ny * headOffset;
+      const tipR = Math.max(3, coreWidth * 1.15);
+
+      const tipGlow = ctx.createRadialGradient(tipX, tipY, 0, tipX, tipY, tipR * 3.2);
+      tipGlow.addColorStop(0, color.coreHex);
+      tipGlow.addColorStop(0.35, `rgba(${color.rgb}, 0.75)`);
+      tipGlow.addColorStop(1, `rgba(${color.rgb}, 0)`);
       ctx.fillStyle = tipGlow;
       ctx.beginPath();
-      ctx.arc(hx, hy, tipR * 2.4, 0, Math.PI * 2);
+      ctx.arc(tipX, tipY, tipR * 3.2, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = PALETTE.board;
+      ctx.fillStyle = '#FFFFFF';
       ctx.beginPath();
-      ctx.arc(hx, hy, tipR * 0.58, 0, Math.PI * 2);
+      ctx.arc(tipX, tipY, tipR * 0.48, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = PALETTE.accent;
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
     }
 
     ctx.restore();
   }
 
+  /**
+   * Decoherent (Quantum Observer measured) beam:
+   * Amber Gold (#F59E0B) classical particle stream without wave oscillation.
+   */
   private drawDecoherentSegment(
     ctx: CanvasRenderingContext2D,
     seg: WaveSegment,
@@ -859,64 +904,136 @@ export class TunnelSplitRenderer {
     const uy = dy / len;
     const s = metrics.cellSize;
     const sqrtInt = Math.sqrt(Math.max(0.01, seg.intensity));
-    const coreWidth = clamp(sqrtInt * s * 0.08, 1.7, s * 0.13);
+    const coreWidth = clamp(sqrtInt * s * 0.075, 1.7, s * 0.12);
 
     ctx.save();
     ctx.lineCap = 'round';
 
-    // Subtle copper track wash
-    ctx.strokeStyle = 'rgba(200, 67, 43, 0.14)';
-    ctx.lineWidth = coreWidth * 2.25;
+    // Warm amber particle-track halo
+    ctx.strokeStyle = `rgba(${DECOHERENT_COLOR.rgb}, 0.16)`;
+    ctx.lineWidth = coreWidth * 2.6;
     ctx.beginPath();
     ctx.moveTo(start.x, start.y);
     ctx.lineTo(hx, hy);
     ctx.stroke();
 
-    // Crisp dashed copper classical path (#C8432B)
-    const dashLen = Math.max(4.5, s * 0.11);
-    const gapLen = Math.max(4.5, s * 0.11);
+    // Subtle dashed classical trajectory guide
+    const dashLen = Math.max(4, s * 0.095);
+    const gapLen = Math.max(5.5, s * 0.125);
     const cycle = dashLen + gapLen;
-    ctx.strokeStyle = PALETTE.copper;
-    ctx.lineWidth = coreWidth * 0.85;
+    ctx.strokeStyle = `rgba(${DECOHERENT_COLOR.rgb}, 0.55)`;
+    ctx.lineWidth = Math.max(1.2, coreWidth * 0.52);
     ctx.setLineDash([dashLen, gapLen]);
-    ctx.lineDashOffset = reducedMotion ? 0 : -((nowMs * 0.042) % cycle);
+    ctx.lineDashOffset = reducedMotion ? 0 : -((nowMs * 0.048) % cycle);
     ctx.beginPath();
     ctx.moveTo(start.x, start.y);
     ctx.lineTo(hx, hy);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Discrete copper particle stream beads drifting along the decoherent beam
-    const spacing = Math.max(10, s * 0.24);
-    const drift = reducedMotion ? spacing * 0.5 : (nowMs * 0.042) % spacing;
-    const beadR = clamp(coreWidth * 0.58, 1.6, 3.6);
-    ctx.fillStyle = PALETTE.copper;
+    // Glowing discrete amber-gold photon particle stream
+    const spacing = Math.max(11, s * 0.25);
+    const drift = reducedMotion ? spacing * 0.5 : (nowMs * 0.048) % spacing;
+    const beadR = clamp(coreWidth * 0.65, 2.0, 4.0);
+
+    ctx.shadowColor = DECOHERENT_COLOR.hex;
+    ctx.shadowBlur = 9;
     for (let d = drift; d <= len - 1; d += spacing) {
       const px = start.x + ux * d;
       const py = start.y + uy * d;
+      ctx.fillStyle = DECOHERENT_COLOR.hex;
       ctx.beginPath();
       ctx.arc(px, py, beadR, 0, Math.PI * 2);
       ctx.fill();
 
-      // Tiny bright ceramic core on each classical particle bead
-      ctx.fillStyle = 'rgba(252, 251, 248, 0.65)';
+      ctx.fillStyle = DECOHERENT_COLOR.coreHex;
       ctx.beginPath();
-      ctx.arc(px, py, beadR * 0.36, 0, Math.PI * 2);
+      ctx.arc(px, py, beadR * 0.42, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = PALETTE.copper;
     }
+    ctx.shadowBlur = 0;
 
-    // Leading classical packet tip while traveling
     if (progress < 0.999) {
-      const tipR = Math.max(2.8, coreWidth * 0.92);
-      ctx.fillStyle = PALETTE.copper;
+      const tipR = Math.max(3, coreWidth * 1.0);
+      ctx.shadowColor = DECOHERENT_COLOR.hex;
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = DECOHERENT_COLOR.hex;
       ctx.beginPath();
       ctx.arc(hx, hy, tipR, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = PALETTE.board;
+      ctx.fillStyle = DECOHERENT_COLOR.coreHex;
       ctx.beginPath();
-      ctx.arc(hx, hy, tipR * 0.42, 0, Math.PI * 2);
+      ctx.arc(hx, hy, tipR * 0.45, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * Subtle always-on diagnostic labels (Δφ=0 / Δφ=π) at active interference cells.
+   */
+  private renderInterferenceMarkers(
+    ctx: CanvasRenderingContext2D,
+    solve: SolveResult,
+    playheadTick: number,
+    metrics: BoardMetrics,
+  ): void {
+    const latestByCell = new Map<string, InterferenceEvent>();
+    for (const ev of solve.interferenceEvents) {
+      if (ev.tick > playheadTick || ev.kind === 'partial') {
+        continue;
+      }
+      const key = `${ev.x},${ev.y}|${ev.kind}`;
+      const prev = latestByCell.get(key);
+      if (!prev || ev.tick >= prev.tick) {
+        latestByCell.set(key, ev);
+      }
+    }
+
+    if (latestByCell.size === 0) {
+      return;
+    }
+
+    const s = metrics.cellSize;
+    const fontSize = Math.max(8, Math.min(10.5, Math.round(s * 0.165)));
+    ctx.save();
+    ctx.font = `700 ${fontSize}px ${FONT_STACK}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    for (const ev of latestByCell.values()) {
+      const center = this.cellCenter(ev.x, ev.y);
+      const isConstructive = ev.kind === 'constructive';
+      const label = isConstructive ? 'Δφ=0' : 'Δφ=π';
+      const borderCol = isConstructive ? PALETTE.emerald : PALETTE.magenta;
+      const textCol = isConstructive ? '#A7F3D0' : '#FDA4AF';
+
+      const textW = ctx.measureText(label).width;
+      const pillW = textW + 10;
+      const pillH = fontSize + 5;
+
+      // Pin neatly near upper-right edge of the interference cell so beam stays unobstructed
+      const bx = clamp(
+        center.x + s * 0.24,
+        metrics.originX + pillW * 0.5 + 2,
+        metrics.originX + metrics.boardWidth - pillW * 0.5 - 2,
+      );
+      const by = clamp(
+        center.y - s * 0.34,
+        metrics.originY + pillH * 0.5 + 2,
+        metrics.originY + metrics.boardHeight - pillH * 0.5 - 2,
+      );
+
+      drawPillRect(ctx, bx - pillW * 0.5, by - pillH * 0.5, pillW, pillH, pillH * 0.5);
+      ctx.fillStyle = 'rgba(9, 13, 20, 0.88)';
+      ctx.fill();
+      ctx.strokeStyle = borderCol;
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+
+      ctx.fillStyle = textCol;
+      ctx.fillText(label, bx, by + 0.5);
     }
 
     ctx.restore();
@@ -932,7 +1049,6 @@ export class TunnelSplitRenderer {
     const solve = state.solveResult;
     const isRunningOrDone = solve !== null && state.playbackState !== 'idle';
 
-    // Aggregate intensity gate states up to playheadTick
     const gateStates = new Map<string, GateVisualState>();
     if (isRunningOrDone) {
       const gateAgg = new Map<
@@ -954,10 +1070,8 @@ export class TunnelSplitRenderer {
           if (ev.tick < cur.firstOpenTick) {
             cur.firstOpenTick = ev.tick;
           }
-        } else {
-          if (ev.tick > cur.lastBlockedTick) {
-            cur.lastBlockedTick = ev.tick;
-          }
+        } else if (ev.tick > cur.lastBlockedTick) {
+          cur.lastBlockedTick = ev.tick;
         }
         gateAgg.set(key, cur);
       }
@@ -1075,7 +1189,6 @@ export class TunnelSplitRenderer {
     metrics: BoardMetrics,
     nowMs: number,
   ): void {
-    // Aggregate triggered observer coils up to playheadTick
     const observerStatus = new Map<string, { triggered: boolean; pulse: number }>();
     if (state.solveResult && state.playbackState !== 'idle') {
       for (const ev of state.solveResult.observerEvents) {
@@ -1124,7 +1237,7 @@ export class TunnelSplitRenderer {
       if (isInBounds(hc.x, hc.y, cols, rows)) {
         const center = this.cellCenter(hc.x, hc.y);
         drawPiece(ctx, center.x, center.y, metrics.cellSize, state.dragPreview.kind, {
-          alpha: state.dragPreview.valid ? 0.42 : 0.28,
+          alpha: state.dragPreview.valid ? 0.48 : 0.3,
           tint: state.dragPreview.valid ? 'valid' : 'invalid',
           nowMs,
           reducedMotion: state.reducedMotion,
@@ -1138,7 +1251,7 @@ export class TunnelSplitRenderer {
       if (isInBounds(hp.x, hp.y, cols, rows)) {
         const center = this.cellCenter(hp.x, hp.y);
         drawPiece(ctx, center.x, center.y, metrics.cellSize, hp.kind, {
-          alpha: hp.valid ? 0.56 : 0.36,
+          alpha: hp.valid ? 0.6 : 0.36,
           tint: hp.valid ? 'valid' : 'invalid',
           nowMs,
           reducedMotion: state.reducedMotion,
@@ -1159,8 +1272,7 @@ export class TunnelSplitRenderer {
     ctx.save();
     ctx.translate(drag.currentX, drag.currentY);
 
-    // Subtle lifted shadow disc beneath the dragged instrument
-    ctx.fillStyle = 'rgba(22, 24, 29, 0.12)';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
     ctx.beginPath();
     ctx.ellipse(2, 6, metrics.cellSize * 0.36, metrics.cellSize * 0.24, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -1175,13 +1287,17 @@ export class TunnelSplitRenderer {
     ctx.restore();
   }
 
+  /**
+   * Precision Analysis Mode (PHASE VIEW):
+   * Overlays exact phase pills (0, π/2, π, 3π/2, OBS) colored in their neon phase hue
+   * plus directional wavefront chevrons.
+   */
   private renderPhaseOverlay(
     ctx: CanvasRenderingContext2D,
     solve: SolveResult,
     playheadTick: number,
     metrics: BoardMetrics,
   ): void {
-    // Deduplicate active segments by spatial edge + dir + decoherence class, keeping latest tick
     const edgeMap = new Map<string, { seg: WaveSegment; progress: number }>();
 
     for (const seg of solve.segments) {
@@ -1228,9 +1344,11 @@ export class TunnelSplitRenderer {
       const ny = ux;
 
       const isDecoherent = seg.tag !== COHERENT_TAG;
-      const strokeHex = isDecoherent ? PALETTE.copper : PALETTE.accent;
+      const color = isDecoherent
+        ? DECOHERENT_COLOR
+        : phaseToNeonColor(complexPhase(seg.amp));
 
-      // 1. Crisp directional phase arrow near the leading midpoint of the segment
+      // Directional wavefront chevron
       const arrowFrac = Math.min(progress * 0.72, 0.72);
       const ax = start.x + dx * arrowFrac;
       const ay = start.y + dy * arrowFrac;
@@ -1239,7 +1357,7 @@ export class TunnelSplitRenderer {
       ctx.save();
       ctx.translate(ax, ay);
       ctx.rotate(Math.atan2(uy, ux));
-      ctx.fillStyle = strokeHex;
+      ctx.fillStyle = color.coreHex;
       ctx.beginPath();
       ctx.moveTo(arrowSize * 0.85, 0);
       ctx.lineTo(-arrowSize * 0.65, -arrowSize * 0.58);
@@ -1249,17 +1367,13 @@ export class TunnelSplitRenderer {
       ctx.fill();
       ctx.restore();
 
-      // 2. Clean instrument phase badge ('0', 'π/2', 'π', '3π/2', or 'OBS')
       const midX = (start.x + hx) * 0.5;
       const midY = (start.y + hy) * 0.5;
-
-      // Offset slightly perpendicular to beam so the wave remains cleanly visible beneath
       const side = isDecoherent ? -1 : 1;
-      const offsetDist = s * 0.21;
+      const offsetDist = s * 0.24;
       let bx = midX + nx * offsetDist * side;
       let by = midY + ny * offsetDist * side;
 
-      // If colliding with an already placed badge, try the opposite perpendicular side
       const collides = (px: number, py: number): boolean =>
         placedBadges.some((b) => Math.hypot(b.x - px, b.y - py) < minBadgeDist);
 
@@ -1270,7 +1384,7 @@ export class TunnelSplitRenderer {
           bx = altX;
           by = altY;
         } else {
-          continue; // Keep view clean & uncluttered on dense overlapping crossings
+          continue;
         }
       }
 
@@ -1282,13 +1396,13 @@ export class TunnelSplitRenderer {
       const pillH = fontSize + 5;
 
       drawPillRect(ctx, bx - pillW * 0.5, by - pillH * 0.5, pillW, pillH, pillH * 0.5);
-      ctx.fillStyle = 'rgba(252, 251, 248, 0.94)';
+      ctx.fillStyle = 'rgba(9, 13, 20, 0.9)';
       ctx.fill();
-      ctx.strokeStyle = strokeHex;
+      ctx.strokeStyle = color.hex;
       ctx.lineWidth = 1.15;
       ctx.stroke();
 
-      ctx.fillStyle = strokeHex;
+      ctx.fillStyle = color.coreHex;
       ctx.fillText(label, bx, by + 0.5);
     }
 

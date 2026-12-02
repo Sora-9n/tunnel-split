@@ -7,15 +7,17 @@ import {
   type PieceKind,
 } from '../engine';
 import { PALETTE } from '../styles/palette';
+import { DECOHERENT_COLOR } from './phaseColor';
 
-const FONT_STACK = "'Inter', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif";
+const FONT_STACK =
+  "ui-monospace, 'SFMono-Regular', 'Inter', 'Noto Sans JP', monospace";
 
 export interface PieceDrawOptions {
   readonly fixed?: boolean;
   readonly alpha?: number;
   readonly tint?: 'none' | 'valid' | 'invalid';
   readonly observerTriggered?: boolean;
-  readonly observerPulse?: number; // 0..1 recent trigger intensity
+  readonly observerPulse?: number;
   readonly nowMs?: number;
   readonly reducedMotion?: boolean;
 }
@@ -29,8 +31,8 @@ export interface DetectorVisualState {
 
 export interface GateVisualState {
   readonly opened: boolean;
-  readonly openProgress: number; // 0..1 animated shutter opening
-  readonly blockFlash: number; // 0..1 decaying copper block flash
+  readonly openProgress: number;
+  readonly blockFlash: number;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -73,8 +75,7 @@ function drawRoundedRectPath(
 }
 
 /**
- * Recessed ceramic mounting plate (#ECE8DF) with subtle inset bezel
- * and 4 miniature metallic corner rivets for fixed optical mounts.
+ * Dark anodized titanium mounting plate for fixed optical hardware.
  */
 export function drawRecessedPlate(
   ctx: CanvasRenderingContext2D,
@@ -87,32 +88,20 @@ export function drawRecessedPlate(
   const h = cellSize - inset * 2;
   const x = cx - w * 0.5;
   const y = cy - h * 0.5;
-  const radius = Math.max(2.5, cellSize * 0.06);
+  const radius = Math.max(3, cellSize * 0.07);
 
   ctx.save();
-  // Recessed plate surface (#ECE8DF)
   drawRoundedRectPath(ctx, x, y, w, h, radius);
   ctx.fillStyle = PALETTE.fixedPiecePlate;
   ctx.fill();
 
-  // Subtle recessed border
-  ctx.strokeStyle = '#CFC8BA';
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  // Top-left inner shadow line for recessed depth
-  ctx.strokeStyle = 'rgba(22, 24, 29, 0.08)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(x + radius, y + 1);
-  ctx.lineTo(x + w - radius, y + 1);
-  ctx.moveTo(x + 1, y + radius);
-  ctx.lineTo(x + 1, y + h - radius);
-  ctx.stroke();
-
-  // 4 tiny machined corner rivets
+  // 4 precision micro-bolts in corners
   const rivetOffset = Math.max(4, cellSize * 0.115);
-  const rivetR = Math.max(1.2, Math.min(2.1, cellSize * 0.032));
+  const rivetR = Math.max(1.1, Math.min(1.9, cellSize * 0.028));
   const corners: readonly [number, number][] = [
     [x + rivetOffset, y + rivetOffset],
     [x + w - rivetOffset, y + rivetOffset],
@@ -120,19 +109,10 @@ export function drawRecessedPlate(
     [x + w - rivetOffset, y + h - rivetOffset],
   ];
 
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.48)';
   for (const [rx, ry] of corners) {
     ctx.beginPath();
     ctx.arc(rx, ry, rivetR, 0, Math.PI * 2);
-    ctx.fillStyle = '#9EA3AE';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(22, 24, 29, 0.25)';
-    ctx.lineWidth = 0.7;
-    ctx.stroke();
-
-    // Specular pinpoint on rivet
-    ctx.beginPath();
-    ctx.arc(rx - rivetR * 0.3, ry - rivetR * 0.3, rivetR * 0.32, 0, Math.PI * 2);
-    ctx.fillStyle = PALETTE.board;
     ctx.fill();
   }
 
@@ -140,7 +120,7 @@ export function drawRecessedPlate(
 }
 
 /**
- * Architectural cobalt corner brackets for the currently selected cell.
+ * Neon cyan corner reticles for the selected cell.
  */
 export function drawSelectedCellFrame(
   ctx: CanvasRenderingContext2D,
@@ -152,28 +132,29 @@ export function drawSelectedCellFrame(
 ): void {
   const half = cellSize * 0.5 - 2;
   const arm = Math.max(6, cellSize * 0.22);
-  const pulse = reducedMotion ? 1 : 0.78 + 0.22 * Math.sin(nowMs * 0.005);
+  const pulse = reducedMotion ? 1 : 0.72 + 0.28 * Math.sin(nowMs * 0.006);
 
   ctx.save();
+  ctx.shadowColor = PALETTE.accent;
+  ctx.shadowBlur = 8;
   ctx.strokeStyle = PALETTE.accent;
   ctx.globalAlpha = pulse;
-  ctx.lineWidth = Math.max(1.75, cellSize * 0.036);
+  ctx.lineWidth = Math.max(1.6, cellSize * 0.032);
   ctx.lineCap = 'square';
 
   ctx.beginPath();
-  // Top-left
   ctx.moveTo(cx - half, cy - half + arm);
   ctx.lineTo(cx - half, cy - half);
   ctx.lineTo(cx - half + arm, cy - half);
-  // Top-right
+
   ctx.moveTo(cx + half - arm, cy - half);
   ctx.lineTo(cx + half, cy - half);
   ctx.lineTo(cx + half, cy - half + arm);
-  // Bottom-right
+
   ctx.moveTo(cx + half, cy + half - arm);
   ctx.lineTo(cx + half, cy + half);
   ctx.lineTo(cx + half - arm, cy + half);
-  // Bottom-left
+
   ctx.moveTo(cx - half + arm, cy + half);
   ctx.lineTo(cx - half, cy + half);
   ctx.lineTo(cx - half, cy + half - arm);
@@ -183,7 +164,7 @@ export function drawSelectedCellFrame(
 }
 
 /**
- * Cell highlight border for hover or drag target placement validity.
+ * Placement validity highlight on hover or drag target.
  */
 export function drawPlacementCellHighlight(
   ctx: CanvasRenderingContext2D,
@@ -199,15 +180,15 @@ export function drawPlacementCellHighlight(
 
   ctx.save();
   if (valid) {
-    ctx.fillStyle = 'rgba(27, 73, 196, 0.06)';
-    ctx.strokeStyle = 'rgba(27, 73, 196, 0.55)';
+    ctx.fillStyle = 'rgba(34, 211, 238, 0.08)';
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.65)';
     ctx.setLineDash([4, 3]);
   } else {
-    ctx.fillStyle = 'rgba(200, 67, 43, 0.09)';
-    ctx.strokeStyle = 'rgba(200, 67, 43, 0.72)';
+    ctx.fillStyle = 'rgba(244, 63, 94, 0.12)';
+    ctx.strokeStyle = 'rgba(244, 63, 94, 0.78)';
     ctx.setLineDash([3, 3]);
   }
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = 1.4;
   drawRoundedRectPath(ctx, x, y, size, size, 4);
   ctx.fill();
   ctx.stroke();
@@ -215,8 +196,7 @@ export function drawPlacementCellHighlight(
 }
 
 /**
- * Subtle dashed copper-cobalt resonance space guide spanning the 1-tile empty
- * cavity between a resonance plate and a thick barrier.
+ * Luminous amber-cyan resonance coupling guide spanning the 1-tile empty cavity.
  */
 export function drawResonanceGuide(
   ctx: CanvasRenderingContext2D,
@@ -230,30 +210,27 @@ export function drawResonanceGuide(
   reducedMotion: boolean,
 ): void {
   const half = cellSize * 0.44;
-  const dashOffset = reducedMotion ? 0 : -(nowMs * 0.018);
+  const dashOffset = reducedMotion ? 0 : -(nowMs * 0.02);
 
   ctx.save();
 
-  // Soft cavity zone tint inside the 1-tile empty gap
   const gx = gapCenter.x - half;
   const gy = gapCenter.y - half;
   const gSize = half * 2;
   drawRoundedRectPath(ctx, gx, gy, gSize, gSize, 4);
   ctx.fillStyle = isPreview
-    ? 'rgba(27, 73, 196, 0.085)'
-    : 'rgba(27, 73, 196, 0.045)';
+    ? 'rgba(34, 211, 238, 0.11)'
+    : 'rgba(34, 211, 238, 0.05)';
   ctx.fill();
 
-  // Dashed outer copper-cobalt cavity frame
   ctx.strokeStyle = isPreview
-    ? 'rgba(200, 67, 43, 0.65)'
-    : 'rgba(200, 67, 43, 0.36)';
-  ctx.lineWidth = isPreview ? 1.5 : 1.15;
+    ? 'rgba(245, 158, 11, 0.75)'
+    : 'rgba(245, 158, 11, 0.42)';
+  ctx.lineWidth = isPreview ? 1.5 : 1.1;
   ctx.setLineDash([4, 3]);
   ctx.lineDashOffset = dashOffset;
   ctx.stroke();
 
-  // Cobalt twin coupling guide rails spanning from plate across gap to barrier face
   const dirX = Math.sign(barrierCenter.x - plateCenter.x);
   const dirY = Math.sign(barrierCenter.y - plateCenter.y);
   const startX = plateCenter.x + dirX * cellSize * 0.24;
@@ -266,9 +243,9 @@ export function drawResonanceGuide(
   const railSpread = cellSize * 0.22;
 
   ctx.strokeStyle = isPreview
-    ? 'rgba(27, 73, 196, 0.72)'
-    : 'rgba(27, 73, 196, 0.42)';
-  ctx.lineWidth = isPreview ? 1.4 : 1.1;
+    ? 'rgba(34, 211, 238, 0.78)'
+    : 'rgba(34, 211, 238, 0.45)';
+  ctx.lineWidth = isPreview ? 1.4 : 1.05;
   ctx.setLineDash([5, 4]);
   ctx.lineDashOffset = -dashOffset;
 
@@ -279,32 +256,20 @@ export function drawResonanceGuide(
   ctx.lineTo(endX - perpX * railSpread, endY - perpY * railSpread);
   ctx.stroke();
 
-  // Centerline node indicator inside the 1-tile cavity
   ctx.setLineDash([]);
-  const nodeR = Math.max(2, cellSize * 0.045);
+  const nodeR = Math.max(2, cellSize * 0.042);
   ctx.fillStyle = isPreview
-    ? 'rgba(27, 73, 196, 0.55)'
-    : 'rgba(27, 73, 196, 0.3)';
+    ? 'rgba(34, 211, 238, 0.75)'
+    : 'rgba(34, 211, 238, 0.38)';
   ctx.beginPath();
   ctx.arc(gapCenter.x, gapCenter.y, nodeR, 0, Math.PI * 2);
   ctx.fill();
-
-  // Subtle tick lines showing cavity resonance symmetry
-  const tickLen = cellSize * 0.14;
-  ctx.strokeStyle = isPreview
-    ? 'rgba(200, 67, 43, 0.55)'
-    : 'rgba(200, 67, 43, 0.3)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(gapCenter.x - perpX * tickLen, gapCenter.y - perpY * tickLen);
-  ctx.lineTo(gapCenter.x + perpX * tickLen, gapCenter.y + perpY * tickLen);
-  ctx.stroke();
 
   ctx.restore();
 }
 
 /**
- * Precision brass/copper & cobalt optical collimator emitter pointing in `dir`.
+ * Dark titanium & neon cyan laser emitter collimator pointing in `dir`.
  */
 export function drawEmitter(
   ctx: CanvasRenderingContext2D,
@@ -325,82 +290,74 @@ export function drawEmitter(
   ctx.translate(cx, cy);
   ctx.rotate(angle);
 
-  // Subtle active collimator emission aura at nozzle mouth
-  if (active) {
-    const pulse = reducedMotion ? 1 : 0.85 + 0.15 * Math.sin(nowMs * 0.008);
-    const glow = ctx.createRadialGradient(
-      s * 0.36,
-      0,
-      s * 0.02,
-      s * 0.36,
-      0,
-      s * 0.24,
-    );
-    glow.addColorStop(0, `rgba(27, 73, 196, ${(0.45 * pulse).toFixed(3)})`);
-    glow.addColorStop(1, 'rgba(27, 73, 196, 0)');
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(s * 0.36, 0, s * 0.24, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Rear graphite cylindrical housing
-  const bodyW = s * 0.4;
-  const bodyH = s * 0.42;
-  drawRoundedRectPath(ctx, -s * 0.32, -bodyH * 0.5, bodyW, bodyH, s * 0.08);
-  ctx.fillStyle = PALETTE.solidWall;
+  // Active neon cyan emission bloom at nozzle tip
+  const pulse = reducedMotion ? 1 : 0.82 + 0.18 * Math.sin(nowMs * 0.008);
+  const glowR = active ? s * 0.34 : s * 0.2;
+  const glow = ctx.createRadialGradient(s * 0.34, 0, s * 0.02, s * 0.34, 0, glowR);
+  glow.addColorStop(
+    0,
+    `rgba(34, 211, 238, ${((active ? 0.65 : 0.24) * pulse).toFixed(3)})`,
+  );
+  glow.addColorStop(1, 'rgba(34, 211, 238, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(s * 0.34, 0, glowR, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = PALETTE.solidWallInner;
+
+  // Rear dark titanium housing
+  const bodyW = s * 0.42;
+  const bodyH = s * 0.44;
+  drawRoundedRectPath(ctx, -s * 0.33, -bodyH * 0.5, bodyW, bodyH, s * 0.08);
+  ctx.fillStyle = '#1E293B';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
   ctx.lineWidth = 1.1;
   ctx.stroke();
 
-  // Precision tapered brass/copper collimator barrel
+  // Machined collimator barrel
   ctx.beginPath();
-  ctx.moveTo(s * 0.04, -s * 0.18);
-  ctx.lineTo(s * 0.34, -s * 0.11);
-  ctx.lineTo(s * 0.34, s * 0.11);
-  ctx.lineTo(s * 0.04, s * 0.18);
+  ctx.moveTo(s * 0.05, -s * 0.17);
+  ctx.lineTo(s * 0.35, -s * 0.1);
+  ctx.lineTo(s * 0.35, s * 0.1);
+  ctx.lineTo(s * 0.05, s * 0.17);
   ctx.closePath();
-  const barrelGrad = ctx.createLinearGradient(0, -s * 0.18, 0, s * 0.18);
-  barrelGrad.addColorStop(0, '#D99B52');
-  barrelGrad.addColorStop(0.35, '#B67B35');
-  barrelGrad.addColorStop(0.7, '#C8432B');
-  barrelGrad.addColorStop(1, '#7D3222');
+  const barrelGrad = ctx.createLinearGradient(0, -s * 0.17, 0, s * 0.17);
+  barrelGrad.addColorStop(0, '#475569');
+  barrelGrad.addColorStop(0.5, '#334155');
+  barrelGrad.addColorStop(1, '#1E293B');
   ctx.fillStyle = barrelGrad;
   ctx.fill();
-  ctx.strokeStyle = '#5C291C';
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.42)';
   ctx.lineWidth = 0.9;
   ctx.stroke();
 
-  // Copper-brass retaining collar ring
-  ctx.fillStyle = PALETTE.copper;
-  ctx.fillRect(s * 0.02, -s * 0.21, s * 0.065, s * 0.42);
+  // Glowing cyan retention collar
+  ctx.fillStyle = PALETTE.accent;
+  ctx.fillRect(s * 0.03, -s * 0.2, s * 0.045, s * 0.4);
 
-  // Cobalt optical emitter lens core at center & nozzle tip
+  // Luminous neon cyan phase-0 core lens
+  ctx.shadowColor = PALETTE.accent;
+  ctx.shadowBlur = active ? 10 : 5;
   ctx.beginPath();
-  ctx.arc(-s * 0.11, 0, s * 0.115, 0, Math.PI * 2);
+  ctx.arc(-s * 0.11, 0, s * 0.105, 0, Math.PI * 2);
   ctx.fillStyle = PALETTE.accent;
   ctx.fill();
-  ctx.strokeStyle = PALETTE.mirrorHighlight;
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
+  ctx.shadowBlur = 0;
 
-  // Specular lens glint
   ctx.beginPath();
-  ctx.arc(-s * 0.145, -s * 0.035, s * 0.036, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(252, 251, 248, 0.85)';
+  ctx.arc(-s * 0.11, 0, s * 0.05, 0, Math.PI * 2);
+  ctx.fillStyle = '#ECFEFF';
   ctx.fill();
 
-  // Bright cobalt aperture slit at nozzle tip
-  ctx.fillStyle = active ? '#4D7FFF' : PALETTE.accent;
-  ctx.fillRect(s * 0.32, -s * 0.085, s * 0.045, s * 0.17);
+  // Bright nozzle aperture
+  ctx.fillStyle = active ? '#ECFEFF' : PALETTE.accent;
+  ctx.fillRect(s * 0.33, -s * 0.08, s * 0.045, s * 0.16);
 
   ctx.restore();
 }
 
 /**
- * Concentric optical target detector with real-time intensity progress ring
- * (fills to viridian #0F7A52 + soft glow when satisfied) and crisp % target label.
+ * Precision dark photodiode detector with neon progress arc (cyan -> emerald lock).
  */
 export function drawDetector(
   ctx: CanvasRenderingContext2D,
@@ -415,10 +372,10 @@ export function drawDetector(
   drawRecessedPlate(ctx, cx, cy, cellSize);
 
   const s = cellSize;
-  const outerR = s * 0.34;
-  const ringR = s * 0.28;
-  const innerR = s * 0.2;
-  const ringWidth = Math.max(2.6, s * 0.068);
+  const outerR = s * 0.35;
+  const ringR = s * 0.285;
+  const innerR = s * 0.205;
+  const ringWidth = Math.max(2.6, s * 0.065);
 
   const ratio =
     targetIntensity > FLOAT_EPS
@@ -427,81 +384,67 @@ export function drawDetector(
         ? 1
         : 0;
 
+  const isLocked = visual.satisfied && visual.playbackState !== 'idle';
+
   ctx.save();
 
-  // Soft viridian satisfaction aura across the ceramic cell
-  if (visual.satisfied && visual.playbackState !== 'idle') {
-    const pulse = reducedMotion ? 1 : 0.9 + 0.1 * Math.sin(nowMs * 0.005);
-    const pad = s * 0.06;
-    drawRoundedRectPath(
-      ctx,
-      cx - s * 0.5 + pad,
-      cy - s * 0.5 + pad,
-      s - pad * 2,
-      s - pad * 2,
-      Math.max(2.5, s * 0.06),
-    );
-    ctx.fillStyle = PALETTE.viridianSoft;
-    ctx.fill();
-
-    // Soft radial viridian halo behind concentric target
-    const halo = ctx.createRadialGradient(cx, cy, innerR * 0.4, cx, cy, outerR * 1.25);
-    halo.addColorStop(0, `rgba(15, 122, 82, ${(0.22 * pulse).toFixed(3)})`);
-    halo.addColorStop(1, 'rgba(15, 122, 82, 0)');
+  if (isLocked) {
+    const pulse = reducedMotion ? 1 : 0.88 + 0.12 * Math.sin(nowMs * 0.006);
+    const halo = ctx.createRadialGradient(cx, cy, innerR * 0.3, cx, cy, outerR * 1.45);
+    halo.addColorStop(0, `rgba(52, 211, 153, ${(0.34 * pulse).toFixed(3)})`);
+    halo.addColorStop(1, 'rgba(52, 211, 153, 0)');
     ctx.fillStyle = halo;
     ctx.beginPath();
-    ctx.arc(cx, cy, outerR * 1.25, 0, Math.PI * 2);
+    ctx.arc(cx, cy, outerR * 1.45, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Outer machined bezel ring
+  // Outer machined bezel
   ctx.beginPath();
   ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
-  ctx.fillStyle = PALETTE.board;
+  ctx.fillStyle = '#0A0F1A';
   ctx.fill();
-  ctx.strokeStyle =
-    visual.satisfied && visual.playbackState !== 'idle'
-      ? PALETTE.viridian
-      : '#B7B1A3';
-  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = isLocked ? PALETTE.emerald : 'rgba(148, 163, 184, 0.32)';
+  ctx.lineWidth = isLocked ? 1.6 : 1.2;
   ctx.stroke();
 
-  // Background track for intensity progress ring
+  // Progress track
   ctx.beginPath();
   ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(85, 89, 102, 0.18)';
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.15)';
   ctx.lineWidth = ringWidth;
   ctx.stroke();
 
-  // Real-time intensity progress arc (cobalt building -> viridian satisfied)
+  // Real-time luminous intensity progress arc
   if (visual.playbackState !== 'idle' && ratio > 0.001) {
     const startAngle = -Math.PI * 0.5;
     const endAngle = startAngle + Math.PI * 2 * ratio;
+    const arcColor = visual.satisfied ? PALETTE.emerald : PALETTE.accent;
+    ctx.save();
+    ctx.shadowColor = arcColor;
+    ctx.shadowBlur = 8;
     ctx.beginPath();
     ctx.arc(cx, cy, ringR, startAngle, endAngle);
-    ctx.strokeStyle = visual.satisfied ? PALETTE.viridian : PALETTE.accent;
+    ctx.strokeStyle = arcColor;
     ctx.lineWidth = ringWidth;
     ctx.lineCap = ratio >= 0.999 ? 'butt' : 'round';
     ctx.stroke();
+    ctx.restore();
   }
 
-  // Inner concentric optical dish
+  // Inner optical sensor core
   ctx.beginPath();
   ctx.arc(cx, cy, innerR, 0, Math.PI * 2);
-  ctx.fillStyle =
-    visual.satisfied && visual.playbackState !== 'idle'
-      ? 'rgba(15, 122, 82, 0.14)'
-      : PALETTE.board;
+  ctx.fillStyle = isLocked ? 'rgba(52, 211, 153, 0.14)' : '#0D1422';
   ctx.fill();
-  ctx.strokeStyle =
-    visual.satisfied && visual.playbackState !== 'idle'
-      ? 'rgba(15, 122, 82, 0.45)'
-      : 'rgba(85, 89, 102, 0.35)';
+  ctx.strokeStyle = isLocked
+    ? 'rgba(52, 211, 153, 0.5)'
+    : 'rgba(148, 163, 184, 0.22)';
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  // Cardinal crosshair ticks on outer bezel
-  ctx.strokeStyle = 'rgba(85, 89, 102, 0.45)';
+  // Cardinal reticle ticks
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let i = 0; i < 4; i++) {
@@ -514,11 +457,8 @@ export function drawDetector(
   // Crisp target percentage label
   const targetPct = Math.round(targetIntensity * 100);
   const label = `${targetPct}%`;
-  const fontSize = Math.max(8, Math.min(13, Math.round(s * (targetPct >= 100 ? 0.175 : 0.195))));
-  ctx.fillStyle =
-    visual.satisfied && visual.playbackState !== 'idle'
-      ? PALETTE.viridian
-      : PALETTE.ink;
+  const fontSize = Math.max(8, Math.min(12.5, Math.round(s * (targetPct >= 100 ? 0.17 : 0.19))));
+  ctx.fillStyle = isLocked ? PALETTE.emerald : PALETTE.ink;
   ctx.font = `700 ${fontSize}px ${FONT_STACK}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -528,8 +468,7 @@ export function drawDetector(
 }
 
 /**
- * Dark-ringed null port (0% target): turns viridian when 0% satisfied
- * during/after run, or vivid copper alert #C8432B if hit with excess intensity.
+ * Dark-port null sensor (0% target): locks emerald when quiet, flares neon magenta/coral on leakage.
  */
 export function drawDarkDetector(
   ctx: CanvasRenderingContext2D,
@@ -544,100 +483,78 @@ export function drawDarkDetector(
   drawRecessedPlate(ctx, cx, cy, cellSize);
 
   const s = cellSize;
-  const outerR = s * 0.34;
+  const outerR = s * 0.345;
   const innerR = s * 0.215;
-  const ringWidth = Math.max(3, s * 0.082);
+  const ringWidth = Math.max(2.8, s * 0.074);
   const isAlert = visual.playbackState !== 'idle' && visual.alert;
   const isSatisfied = visual.playbackState !== 'idle' && !visual.alert && visual.satisfied;
 
   ctx.save();
 
-  // Cell state wash
-  const pad = s * 0.06;
   if (isAlert) {
     const pulse = reducedMotion ? 1 : 0.72 + 0.28 * Math.sin(nowMs * 0.012);
-    drawRoundedRectPath(
-      ctx,
-      cx - s * 0.5 + pad,
-      cy - s * 0.5 + pad,
-      s - pad * 2,
-      s - pad * 2,
-      Math.max(2.5, s * 0.06),
-    );
-    ctx.fillStyle = `rgba(200, 67, 43, ${(0.16 * pulse).toFixed(3)})`;
+    const halo = ctx.createRadialGradient(cx, cy, innerR * 0.3, cx, cy, outerR * 1.45);
+    halo.addColorStop(0, `rgba(244, 63, 94, ${(0.38 * pulse).toFixed(3)})`);
+    halo.addColorStop(1, 'rgba(244, 63, 94, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(cx, cy, outerR * 1.45, 0, Math.PI * 2);
     ctx.fill();
   } else if (isSatisfied) {
-    drawRoundedRectPath(
-      ctx,
-      cx - s * 0.5 + pad,
-      cy - s * 0.5 + pad,
-      s - pad * 2,
-      s - pad * 2,
-      Math.max(2.5, s * 0.06),
-    );
-    ctx.fillStyle = PALETTE.viridianSoft;
+    const halo = ctx.createRadialGradient(cx, cy, innerR * 0.3, cx, cy, outerR * 1.3);
+    halo.addColorStop(0, 'rgba(52, 211, 153, 0.22)');
+    halo.addColorStop(1, 'rgba(52, 211, 153, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(cx, cy, outerR * 1.3, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Dark null-port outer ring
   ctx.beginPath();
   ctx.arc(cx, cy, outerR - ringWidth * 0.5, 0, Math.PI * 2);
-  ctx.fillStyle = '#1D2027';
+  ctx.fillStyle = '#070A12';
   ctx.fill();
   ctx.strokeStyle = isAlert
-    ? PALETTE.copper
+    ? PALETTE.magenta
     : isSatisfied
-      ? PALETTE.viridian
-      : PALETTE.solidWall;
+      ? PALETTE.emerald
+      : '#2A364F';
   ctx.lineWidth = ringWidth;
   ctx.stroke();
 
-  // Fine outer crisp trim ring
-  ctx.beginPath();
-  ctx.arc(cx, cy, outerR + 0.5, 0, Math.PI * 2);
-  ctx.strokeStyle = isAlert
-    ? PALETTE.copper
-    : isSatisfied
-      ? PALETTE.viridian
-      : PALETTE.solidWallInner;
-  ctx.lineWidth = 1.25;
-  ctx.stroke();
-
-  // Inner dark void cavity
   ctx.beginPath();
   ctx.arc(cx, cy, innerR, 0, Math.PI * 2);
-  ctx.fillStyle = isAlert ? '#3B1914' : '#262A33';
+  ctx.fillStyle = isAlert ? 'rgba(244, 63, 94, 0.16)' : '#090D16';
   ctx.fill();
   ctx.strokeStyle = isAlert
-    ? 'rgba(200, 67, 43, 0.7)'
+    ? 'rgba(244, 63, 94, 0.7)'
     : isSatisfied
-      ? 'rgba(15, 122, 82, 0.65)'
-      : 'rgba(184, 189, 201, 0.25)';
+      ? 'rgba(52, 211, 153, 0.6)'
+      : 'rgba(148, 163, 184, 0.22)';
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  // Null cross-slit accent marks
-  const slashR = innerR * 0.82;
+  // Null cross-line
+  const slashR = innerR * 0.8;
   ctx.strokeStyle = isAlert
-    ? 'rgba(200, 67, 43, 0.45)'
+    ? 'rgba(244, 63, 94, 0.45)'
     : isSatisfied
-      ? 'rgba(15, 122, 82, 0.4)'
-      : 'rgba(184, 189, 201, 0.16)';
+      ? 'rgba(52, 211, 153, 0.35)'
+      : 'rgba(148, 163, 184, 0.18)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(cx - slashR, cy - slashR);
   ctx.lineTo(cx + slashR, cy + slashR);
   ctx.stroke();
 
-  // Crisp "0%" (or max threshold if > 5%) target label
   const maxVal = maxIntensity ?? DEFAULT_DARK_MAX_INTENSITY;
   const label = maxVal <= 0.05 + FLOAT_EPS ? '0%' : `≤${Math.round(maxVal * 100)}%`;
-  const fontSize = Math.max(8, Math.min(12.5, Math.round(s * 0.19)));
+  const fontSize = Math.max(8, Math.min(12, Math.round(s * 0.185)));
   ctx.fillStyle = isAlert
-    ? '#FF8A75'
+    ? '#FDA4AF'
     : isSatisfied
-      ? '#4CE0A3'
-      : PALETTE.board;
+      ? PALETTE.emerald
+      : PALETTE.muted;
   ctx.font = `700 ${fontSize}px ${FONT_STACK}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -647,8 +564,7 @@ export function drawDarkDetector(
 }
 
 /**
- * Precision copper/cobalt aperture slit intensity gate with threshold badge.
- * Animates open (viridian) when opened, flashes copper block when denied.
+ * Precision dark shutter intensity gate: emerald open channel, magenta block flash, dark glass threshold pill.
  */
 export function drawIntensityGate(
   ctx: CanvasRenderingContext2D,
@@ -668,40 +584,12 @@ export function drawIntensityGate(
   const openT = reducedMotion ? (gateState.opened ? 1 : 0) : gateState.openProgress;
   const flash = gateState.blockFlash;
 
-  // Determine slit orientation: if strictly vertical beams (N/S), jaws slide horizontally;
-  // default (or E/W beams) jaws slide vertically leaving a horizontal beam channel when open.
   const verticalBeamOnly =
     allowedDirs !== undefined &&
     allowedDirs.length > 0 &&
     allowedDirs.every((d) => d === 'N' || d === 'S');
 
   ctx.save();
-
-  // State background wash
-  const pad = s * 0.06;
-  if (gateState.opened && openT > 0.05) {
-    drawRoundedRectPath(
-      ctx,
-      cx - s * 0.5 + pad,
-      cy - s * 0.5 + pad,
-      s - pad * 2,
-      s - pad * 2,
-      Math.max(2.5, s * 0.06),
-    );
-    ctx.fillStyle = PALETTE.viridianSoft;
-    ctx.fill();
-  } else if (flash > 0.02) {
-    drawRoundedRectPath(
-      ctx,
-      cx - s * 0.5 + pad,
-      cy - s * 0.5 + pad,
-      s - pad * 2,
-      s - pad * 2,
-      Math.max(2.5, s * 0.06),
-    );
-    ctx.fillStyle = `rgba(200, 67, 43, ${(0.24 * flash).toFixed(3)})`;
-    ctx.fill();
-  }
 
   ctx.save();
   ctx.translate(cx, cy);
@@ -716,25 +604,28 @@ export function drawIntensityGate(
   const gapMax = s * 0.38;
   const currentGap = gapMin + (gapMax - gapMin) * openT;
 
-  // Precision aperture rail frame (cobalt/graphite)
-  ctx.strokeStyle = gateState.opened
-    ? PALETTE.viridian
+  const frameColor = gateState.opened
+    ? PALETTE.emerald
     : flash > 0.05
-      ? PALETTE.copper
+      ? PALETTE.magenta
       : PALETTE.accent;
-  ctx.lineWidth = Math.max(1.5, s * 0.032);
-  ctx.strokeRect(-housingW * 0.5, -housingH * 0.5, housingW, housingH);
 
-  // Top and bottom sliding shutter jaws
+  ctx.shadowColor = frameColor;
+  ctx.shadowBlur = gateState.opened || flash > 0.05 ? 8 : 3;
+  ctx.strokeStyle = frameColor;
+  ctx.lineWidth = Math.max(1.4, s * 0.03);
+  ctx.strokeRect(-housingW * 0.5, -housingH * 0.5, housingW, housingH);
+  ctx.shadowBlur = 0;
+
   const jawColor = gateState.opened
-    ? PALETTE.viridian
+    ? 'rgba(52, 211, 153, 0.32)'
     : flash > 0.05
-      ? PALETTE.copper
-      : PALETTE.solidWall;
+      ? 'rgba(244, 63, 94, 0.42)'
+      : '#1E293B';
   const jawTrim = gateState.opened
-    ? '#4CE0A3'
+    ? PALETTE.emerald
     : flash > 0.05
-      ? '#FF8A75'
+      ? PALETTE.magenta
       : PALETTE.copper;
 
   const topJawBottom = -currentGap * 0.5;
@@ -750,16 +641,14 @@ export function drawIntensityGate(
   ctx.fillRect(-jawW * 0.5, topJawTop, jawW, topJawH);
   ctx.fillRect(-jawW * 0.5, botJawTop, jawW, botJawH);
 
-  // Precision copper/viridian aperture lip edges
   ctx.fillStyle = jawTrim;
-  const lipH = Math.max(1.6, s * 0.035);
+  const lipH = Math.max(1.6, s * 0.034);
   ctx.fillRect(-jawW * 0.5, topJawBottom - lipH, jawW, lipH);
   ctx.fillRect(-jawW * 0.5, botJawTop, jawW, lipH);
 
-  // Flashing copper block bar across slit when denied
   if (flash > 0.02 && !gateState.opened) {
     const pulse = reducedMotion ? 1 : 0.75 + 0.25 * Math.sin(nowMs * 0.03);
-    ctx.strokeStyle = `rgba(200, 67, 43, ${(flash * pulse).toFixed(3)})`;
+    ctx.strokeStyle = `rgba(244, 63, 94, ${(flash * pulse).toFixed(3)})`;
     ctx.lineWidth = Math.max(2.5, s * 0.06);
     ctx.beginPath();
     ctx.moveTo(0, -housingH * 0.44);
@@ -767,39 +656,38 @@ export function drawIntensityGate(
     ctx.stroke();
   }
 
-  // Open channel subtle viridian glow
   if (gateState.opened && openT > 0.2) {
-    ctx.fillStyle = `rgba(15, 122, 82, ${(0.22 * openT).toFixed(3)})`;
+    ctx.fillStyle = `rgba(52, 211, 153, ${(0.2 * openT).toFixed(3)})`;
     ctx.fillRect(-housingW * 0.42, -currentGap * 0.5, housingW * 0.84, currentGap);
   }
 
   ctx.restore();
 
-  // Crisp threshold badge pill (e.g. "≥85%") pinned cleanly at lower edge
+  // Dark glass threshold badge pill
   const badgeText = `≥${Math.round(thresh * 100)}%`;
-  const fontSize = Math.max(7.5, Math.min(10.5, Math.round(s * 0.16)));
+  const fontSize = Math.max(7.5, Math.min(10.5, Math.round(s * 0.155)));
   ctx.font = `700 ${fontSize}px ${FONT_STACK}`;
   const textMetrics = ctx.measureText(badgeText);
-  const pillW = Math.min(s * 0.84, textMetrics.width + Math.max(7, s * 0.14));
+  const pillW = Math.min(s * 0.86, textMetrics.width + Math.max(7, s * 0.14));
   const pillH = fontSize + Math.max(4, s * 0.075);
   const pillX = cx - pillW * 0.5;
-  const pillY = cy + s * 0.24 - pillH * 0.5;
+  const pillY = cy + s * 0.25 - pillH * 0.5;
 
   drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, pillH * 0.5);
-  ctx.fillStyle = PALETTE.board;
+  ctx.fillStyle = 'rgba(9, 13, 20, 0.92)';
   ctx.fill();
   ctx.strokeStyle = gateState.opened
-    ? PALETTE.viridian
+    ? PALETTE.emerald
     : flash > 0.05
-      ? PALETTE.copper
-      : PALETTE.border;
-  ctx.lineWidth = 1.1;
+      ? PALETTE.magenta
+      : 'rgba(148, 163, 184, 0.35)';
+  ctx.lineWidth = 1;
   ctx.stroke();
 
   ctx.fillStyle = gateState.opened
-    ? PALETTE.viridian
+    ? PALETTE.emerald
     : flash > 0.05
-      ? PALETTE.copper
+      ? PALETTE.magenta
       : PALETTE.ink;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -808,9 +696,6 @@ export function drawIntensityGate(
   ctx.restore();
 }
 
-/**
- * Draw any playable or fixed optical instrument piece centered at (cx, cy).
- */
 export function drawPiece(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -863,10 +748,9 @@ export function drawPiece(
       break;
   }
 
-  // Optional ghost validity overlay tint (used on hover/drag previews)
   if (tint === 'invalid') {
     const r = cellSize * 0.16;
-    ctx.strokeStyle = PALETTE.copper;
+    ctx.strokeStyle = PALETTE.magenta;
     ctx.lineWidth = Math.max(1.8, cellSize * 0.04);
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -881,7 +765,7 @@ export function drawPiece(
 }
 
 /**
- * Normal mirror ('/' or '\'): graphite optical housing + bright reflective blade (#B8BDC9).
+ * Normal mirror ('/' or '\'): dark titanium body + high-contrast gleaming silver blade (#E2E8F0).
  */
 function drawNormalMirror(
   ctx: CanvasRenderingContext2D,
@@ -890,37 +774,34 @@ function drawNormalMirror(
   s: number,
   orientation: 'slash' | 'backslash',
 ): void {
-  // '/' runs bottom-left to top-right (-45°), '\' runs top-left to bottom-right (+45°)
   const angle = orientation === 'slash' ? -Math.PI * 0.25 : Math.PI * 0.25;
   const len = s * 0.72;
-  const thick = Math.max(5.5, s * 0.13);
+  const thick = Math.max(5.5, s * 0.128);
 
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(angle);
 
-  // Subtle architectural drop shadow on ceramic bench
-  ctx.fillStyle = 'rgba(22, 24, 29, 0.14)';
-  drawRoundedRectPath(ctx, -len * 0.5 + 1.2, -thick * 0.5 + 1.8, len, thick, 2.5);
-  ctx.fill();
-
-  // Matte graphite backing housing (#22252C)
+  // Dark titanium housing with subtle cool rim
   drawRoundedRectPath(ctx, -len * 0.5, -thick * 0.5, len, thick, 2.5);
-  ctx.fillStyle = PALETTE.solidWall;
+  ctx.fillStyle = '#253147';
   ctx.fill();
+  ctx.strokeStyle = 'rgba(226, 232, 240, 0.32)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
 
-  // Bright reflective silver-steel mirror blade (#B8BDC9) along both optical faces
-  const bladeH = Math.max(2.2, thick * 0.42);
+  // Bright silver reflective optical blade (#E2E8F0)
+  const bladeH = Math.max(2.4, thick * 0.44);
   ctx.fillStyle = PALETTE.mirrorHighlight;
   ctx.fillRect(-len * 0.44, -bladeH * 0.5, len * 0.88, bladeH);
 
-  // Crisp specular white-porcelain reflection glint line
-  ctx.fillStyle = PALETTE.board;
-  ctx.fillRect(-len * 0.36, -bladeH * 0.32, len * 0.72, Math.max(1, bladeH * 0.34));
+  // Pure white specular mirror filament
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(-len * 0.38, -bladeH * 0.24, len * 0.76, Math.max(1, bladeH * 0.36));
 
-  // Machined graphite end-caps
+  // Precision end-caps
   const capW = Math.max(3, s * 0.065);
-  ctx.fillStyle = PALETTE.solidWallInner;
+  ctx.fillStyle = '#64748B';
   ctx.fillRect(-len * 0.5, -thick * 0.58, capW, thick * 1.16);
   ctx.fillRect(len * 0.5 - capW, -thick * 0.58, capW, thick * 1.16);
 
@@ -928,8 +809,7 @@ function drawNormalMirror(
 }
 
 /**
- * Tunnel mirror / beam splitter ('/' or '\'): cobalt-tinted semi-transparent
- * prism slab with double edge sheen.
+ * Tunnel mirror / beam splitter ('/' or '\'): glowing translucent neon-cyan optical prism slab.
  */
 function drawTunnelMirror(
   ctx: CanvasRenderingContext2D,
@@ -940,56 +820,47 @@ function drawTunnelMirror(
 ): void {
   const angle = orientation === 'slash' ? -Math.PI * 0.25 : Math.PI * 0.25;
   const len = s * 0.74;
-  const thick = Math.max(7, s * 0.165);
+  const thick = Math.max(7, s * 0.16);
 
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(angle);
 
-  // Translucent cobalt optical prism slab
   const grad = ctx.createLinearGradient(0, -thick * 0.5, 0, thick * 0.5);
-  grad.addColorStop(0, 'rgba(27, 73, 196, 0.34)');
-  grad.addColorStop(0.5, 'rgba(200, 218, 255, 0.42)');
-  grad.addColorStop(1, 'rgba(27, 73, 196, 0.34)');
+  grad.addColorStop(0, 'rgba(34, 211, 238, 0.34)');
+  grad.addColorStop(0.5, 'rgba(207, 250, 254, 0.26)');
+  grad.addColorStop(1, 'rgba(34, 211, 238, 0.34)');
 
+  ctx.shadowColor = 'rgba(34, 211, 238, 0.55)';
+  ctx.shadowBlur = 7;
   drawRoundedRectPath(ctx, -len * 0.5, -thick * 0.5, len, thick, 2);
   ctx.fillStyle = grad;
   ctx.fill();
 
-  // Crisp cobalt prism border
   ctx.strokeStyle = PALETTE.accent;
   ctx.lineWidth = Math.max(1.3, s * 0.026);
   ctx.stroke();
+  ctx.shadowBlur = 0;
 
-  // Double edge sheen (two parallel fine refractive highlight lines)
-  const edgeOffset = thick * 0.24;
-  ctx.strokeStyle = 'rgba(252, 251, 248, 0.9)';
-  ctx.lineWidth = Math.max(1, s * 0.02);
+  // Double refractive edge sheen
+  const edgeOffset = thick * 0.23;
+  ctx.strokeStyle = 'rgba(236, 254, 255, 0.85)';
+  ctx.lineWidth = Math.max(1, s * 0.018);
   ctx.beginPath();
-  ctx.moveTo(-len * 0.42, -edgeOffset);
-  ctx.lineTo(len * 0.42, -edgeOffset);
+  ctx.moveTo(-len * 0.4, -edgeOffset);
+  ctx.lineTo(len * 0.4, -edgeOffset);
   ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(27, 73, 196, 0.65)';
-  ctx.lineWidth = Math.max(0.9, s * 0.018);
+  ctx.strokeStyle = 'rgba(34, 211, 238, 0.72)';
+  ctx.lineWidth = Math.max(0.9, s * 0.016);
   ctx.beginPath();
-  ctx.moveTo(-len * 0.38, edgeOffset);
-  ctx.lineTo(len * 0.38, edgeOffset);
+  ctx.moveTo(-len * 0.36, edgeOffset);
+  ctx.lineTo(len * 0.36, edgeOffset);
   ctx.stroke();
 
-  // Diagonal internal prism sparkle hatch
-  ctx.strokeStyle = 'rgba(252, 251, 248, 0.55)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(-len * 0.12, -thick * 0.45);
-  ctx.lineTo(-len * 0.04, thick * 0.45);
-  ctx.moveTo(len * 0.08, -thick * 0.45);
-  ctx.lineTo(len * 0.16, thick * 0.45);
-  ctx.stroke();
-
-  // Minimal precision cobalt end mounting pins
-  const pinR = Math.max(1.8, s * 0.038);
-  ctx.fillStyle = PALETTE.accentHover;
+  // Mounting pins
+  const pinR = Math.max(1.8, s * 0.036);
+  ctx.fillStyle = '#ECFEFF';
   ctx.beginPath();
   ctx.arc(-len * 0.5, 0, pinR, 0, Math.PI * 2);
   ctx.arc(len * 0.5, 0, pinR, 0, Math.PI * 2);
@@ -999,8 +870,7 @@ function drawTunnelMirror(
 }
 
 /**
- * Resonance plate ('res_v' vertical / 'res_h' horizontal):
- * dual-bar copper-cobalt resonator.
+ * Resonance plate ('res_v' / 'res_h'): glowing twin amber-gold & neon-cyan resonant rails.
  */
 function drawResonancePlate(
   ctx: CanvasRenderingContext2D,
@@ -1019,48 +889,44 @@ function drawResonancePlate(
     ctx.rotate(Math.PI * 0.5);
   }
 
-  // Insulator bridges connecting the twin copper-cobalt resonator rails
   const bridgeW = gap + barThick * 1.4;
-  const bridgeH = Math.max(2.6, s * 0.055);
-  ctx.fillStyle = PALETTE.solidWall;
+  const bridgeH = Math.max(2.6, s * 0.052);
+  ctx.fillStyle = '#334155';
   ctx.fillRect(-bridgeW * 0.5, -barLen * 0.36 - bridgeH * 0.5, bridgeW, bridgeH);
   ctx.fillRect(-bridgeW * 0.5, barLen * 0.36 - bridgeH * 0.5, bridgeW, bridgeH);
 
-  // Subtle cobalt resonance shimmer inside the narrow gap between rails
-  ctx.fillStyle = 'rgba(27, 73, 196, 0.14)';
+  ctx.fillStyle = 'rgba(34, 211, 238, 0.14)';
   ctx.fillRect(-gap * 0.5, -barLen * 0.42, gap, barLen * 0.84);
 
-  // Left vertical bar: Copper resonator rail (#C8432B)
+  // Left bar: Amber Gold (#F59E0B)
   const leftX = -gap * 0.5 - barThick;
+  ctx.shadowColor = 'rgba(245, 158, 11, 0.55)';
+  ctx.shadowBlur = 6;
   drawRoundedRectPath(ctx, leftX, -barLen * 0.5, barThick, barLen, 1.8);
   ctx.fillStyle = PALETTE.copper;
   ctx.fill();
-  // Specular vertical highlight
-  ctx.fillStyle = 'rgba(252, 251, 248, 0.35)';
-  ctx.fillRect(leftX + barThick * 0.2, -barLen * 0.44, Math.max(1, barThick * 0.26), barLen * 0.88);
 
-  // Right vertical bar: Cobalt resonator rail (#1B49C4)
+  // Right bar: Neon Cyan (#22D3EE)
   const rightX = gap * 0.5;
+  ctx.shadowColor = 'rgba(34, 211, 238, 0.55)';
+  ctx.shadowBlur = 6;
   drawRoundedRectPath(ctx, rightX, -barLen * 0.5, barThick, barLen, 1.8);
   ctx.fillStyle = PALETTE.accent;
   ctx.fill();
-  ctx.fillStyle = 'rgba(252, 251, 248, 0.35)';
-  ctx.fillRect(rightX + barThick * 0.2, -barLen * 0.44, Math.max(1, barThick * 0.26), barLen * 0.88);
+  ctx.shadowBlur = 0;
 
-  // Center harmonic tuning dot
+  // Center harmonic tuning node
   ctx.beginPath();
   ctx.arc(0, 0, Math.max(1.8, s * 0.036), 0, Math.PI * 2);
-  ctx.fillStyle = PALETTE.board;
+  ctx.fillStyle = '#F8FAFC';
   ctx.fill();
-  ctx.strokeStyle = PALETTE.solidWall;
-  ctx.lineWidth = 1;
-  ctx.stroke();
 
   ctx.restore();
 }
 
 /**
- * Phase shifter: cobalt optical crystal slab with crisp π engraving.
+ * Phase shifter: dual-tone cyan <-> magenta crystal slab with luminous π glyph,
+ * visually signaling its exact π phase inversion.
  */
 function drawPhaseShifter(
   ctx: CanvasRenderingContext2D,
@@ -1068,13 +934,12 @@ function drawPhaseShifter(
   cy: number,
   s: number,
 ): void {
-  const half = s * 0.3;
-  const chamfer = s * 0.09;
+  const half = s * 0.31;
+  const chamfer = s * 0.095;
 
   ctx.save();
   ctx.translate(cx, cy);
 
-  // Octagonal chamfered crystal slab silhouette
   ctx.beginPath();
   ctx.moveTo(-half + chamfer, -half);
   ctx.lineTo(half - chamfer, -half);
@@ -1087,36 +952,27 @@ function drawPhaseShifter(
   ctx.closePath();
 
   const crystalGrad = ctx.createLinearGradient(-half, -half, half, half);
-  crystalGrad.addColorStop(0, 'rgba(27, 73, 196, 0.22)');
-  crystalGrad.addColorStop(0.45, 'rgba(226, 236, 255, 0.65)');
-  crystalGrad.addColorStop(1, 'rgba(27, 73, 196, 0.24)');
+  crystalGrad.addColorStop(0, 'rgba(34, 211, 238, 0.28)');
+  crystalGrad.addColorStop(0.5, 'rgba(15, 23, 42, 0.85)');
+  crystalGrad.addColorStop(1, 'rgba(244, 63, 94, 0.34)');
   ctx.fillStyle = crystalGrad;
   ctx.fill();
 
-  ctx.strokeStyle = PALETTE.accent;
+  const strokeGrad = ctx.createLinearGradient(-half, -half, half, half);
+  strokeGrad.addColorStop(0, PALETTE.accent);
+  strokeGrad.addColorStop(1, PALETTE.magenta);
+  ctx.shadowColor = 'rgba(244, 63, 94, 0.45)';
+  ctx.shadowBlur = 7;
+  ctx.strokeStyle = strokeGrad;
   ctx.lineWidth = Math.max(1.6, s * 0.032);
   ctx.stroke();
+  ctx.shadowBlur = 0;
 
-  // Inner chamfered facet hairline
-  const inner = half * 0.78;
-  const iCh = chamfer * 0.78;
-  ctx.beginPath();
-  ctx.moveTo(-inner + iCh, -inner);
-  ctx.lineTo(inner - iCh, -inner);
-  ctx.lineTo(inner, -inner + iCh);
-  ctx.lineTo(inner, inner - iCh);
-  ctx.lineTo(inner - iCh, inner);
-  ctx.lineTo(-inner + iCh, inner);
-  ctx.lineTo(-inner, inner - iCh);
-  ctx.lineTo(-inner, -inner + iCh);
-  ctx.closePath();
-  ctx.strokeStyle = 'rgba(27, 73, 196, 0.3)';
-  ctx.lineWidth = 0.9;
-  ctx.stroke();
-
-  // Crisp π engraving at center
+  // Luminous π glyph
   const fontSize = Math.max(12, Math.min(24, Math.round(s * 0.36)));
-  ctx.fillStyle = PALETTE.accentHover;
+  ctx.fillStyle = '#FCE7F3';
+  ctx.shadowColor = PALETTE.magenta;
+  ctx.shadowBlur = 6;
   ctx.font = `700 ${fontSize}px Georgia, 'Times New Roman', serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -1126,8 +982,7 @@ function drawPhaseShifter(
 }
 
 /**
- * Quantum observer: copper electromagnetic coil ring + sensor LED that glows
- * #C8432B when triggered.
+ * Quantum observer: Amber Gold (#F59E0B) electromagnetic coil ring + sensor LED pod.
  */
 function drawObserver(
   ctx: CanvasRenderingContext2D,
@@ -1139,44 +994,46 @@ function drawObserver(
   nowMs: number,
   reducedMotion: boolean,
 ): void {
-  const outerR = s * 0.31;
-  const innerR = s * 0.19;
+  const outerR = s * 0.315;
+  const innerR = s * 0.195;
   const coilMidR = (outerR + innerR) * 0.5;
   const coilThick = outerR - innerR;
 
   ctx.save();
   ctx.translate(cx, cy);
 
-  // Active copper electromagnetic field wash when triggered
   if (triggered) {
-    const hum = reducedMotion ? 1 : 0.8 + 0.2 * Math.sin(nowMs * 0.01);
-    const fieldR = outerR * (1.28 + pulse * 0.18);
-    const aura = ctx.createRadialGradient(0, 0, innerR * 0.6, 0, 0, fieldR);
-    aura.addColorStop(0, `rgba(200, 67, 43, ${(0.22 * hum).toFixed(3)})`);
-    aura.addColorStop(1, 'rgba(200, 67, 43, 0)');
+    const hum = reducedMotion ? 1 : 0.78 + 0.22 * Math.sin(nowMs * 0.01);
+    const fieldR = outerR * (1.35 + pulse * 0.22);
+    const aura = ctx.createRadialGradient(0, 0, innerR * 0.5, 0, 0, fieldR);
+    aura.addColorStop(0, `rgba(${DECOHERENT_COLOR.rgb}, ${(0.32 * hum).toFixed(3)})`);
+    aura.addColorStop(1, `rgba(${DECOHERENT_COLOR.rgb}, 0)`);
     ctx.fillStyle = aura;
     ctx.beginPath();
     ctx.arc(0, 0, fieldR, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Dark graphite mounting chassis behind coil
+  // Dark housing rim
   ctx.beginPath();
   ctx.arc(0, 0, outerR + 1.2, 0, Math.PI * 2);
-  ctx.strokeStyle = PALETTE.solidWall;
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+  ctx.lineWidth = 1.6;
   ctx.stroke();
 
-  // Copper electromagnetic coil torus (#C8432B)
+  // Amber-gold coil torus
+  ctx.shadowColor = `rgba(${DECOHERENT_COLOR.rgb}, ${triggered ? 0.75 : 0.35})`;
+  ctx.shadowBlur = triggered ? 10 : 4;
   ctx.beginPath();
   ctx.arc(0, 0, coilMidR, 0, Math.PI * 2);
-  ctx.strokeStyle = PALETTE.copper;
+  ctx.strokeStyle = DECOHERENT_COLOR.hex;
   ctx.lineWidth = coilThick;
   ctx.stroke();
+  ctx.shadowBlur = 0;
 
-  // Radial copper wire-winding striations around the torus
+  // Fine coil windings
   const windings = 16;
-  ctx.strokeStyle = 'rgba(252, 251, 248, 0.38)';
+  ctx.strokeStyle = 'rgba(9, 13, 20, 0.55)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let i = 0; i < windings; i++) {
@@ -1186,18 +1043,19 @@ function drawObserver(
   }
   ctx.stroke();
 
-  // Inner aperture ring
+  // Inner clear optical bore + sensor cross
   ctx.beginPath();
   ctx.arc(0, 0, innerR, 0, Math.PI * 2);
-  ctx.strokeStyle = PALETTE.solidWall;
-  ctx.lineWidth = 1.4;
+  ctx.fillStyle = 'rgba(9, 13, 20, 0.72)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
+  ctx.lineWidth = 1.2;
   ctx.stroke();
 
-  // Subtle central sensor reticle inside clear optical bore
-  const ret = innerR * 0.55;
+  const ret = innerR * 0.58;
   ctx.strokeStyle = triggered
-    ? 'rgba(200, 67, 43, 0.65)'
-    : 'rgba(85, 89, 102, 0.4)';
+    ? DECOHERENT_COLOR.coreHex
+    : 'rgba(245, 158, 11, 0.5)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(-ret, 0);
@@ -1206,39 +1064,37 @@ function drawObserver(
   ctx.lineTo(0, ret);
   ctx.stroke();
 
-  // Sensor LED pod mounted at top-right of the coil housing
-  const ledX = outerR * 0.78;
-  const ledY = -outerR * 0.78;
-  const ledR = Math.max(2.6, s * 0.064);
+  // Sensor LED pod at top-right
+  const ledX = outerR * 0.8;
+  const ledY = -outerR * 0.8;
+  const ledR = Math.max(2.6, s * 0.062);
 
   if (triggered) {
-    const ledGlow = ctx.createRadialGradient(ledX, ledY, 0, ledX, ledY, ledR * 3.1);
-    ledGlow.addColorStop(0, 'rgba(200, 67, 43, 0.92)');
-    ledGlow.addColorStop(0.45, 'rgba(200, 67, 43, 0.35)');
-    ledGlow.addColorStop(1, 'rgba(200, 67, 43, 0)');
+    const ledGlow = ctx.createRadialGradient(ledX, ledY, 0, ledX, ledY, ledR * 3.2);
+    ledGlow.addColorStop(0, `rgba(${DECOHERENT_COLOR.rgb}, 0.95)`);
+    ledGlow.addColorStop(1, `rgba(${DECOHERENT_COLOR.rgb}, 0)`);
     ctx.fillStyle = ledGlow;
     ctx.beginPath();
-    ctx.arc(ledX, ledY, ledR * 3.1, 0, Math.PI * 2);
+    ctx.arc(ledX, ledY, ledR * 3.2, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // LED bezel
   ctx.beginPath();
-  ctx.arc(ledX, ledY, ledR + 1.1, 0, Math.PI * 2);
-  ctx.fillStyle = PALETTE.solidWall;
+  ctx.arc(ledX, ledY, ledR + 1, 0, Math.PI * 2);
+  ctx.fillStyle = '#090D14';
   ctx.fill();
 
-  // LED core
   ctx.beginPath();
   ctx.arc(ledX, ledY, ledR, 0, Math.PI * 2);
-  ctx.fillStyle = triggered ? PALETTE.copper : '#5B5E68';
+  ctx.fillStyle = triggered ? DECOHERENT_COLOR.hex : '#475569';
   ctx.fill();
 
-  // Specular LED dot
-  ctx.beginPath();
-  ctx.arc(ledX - ledR * 0.28, ledY - ledR * 0.28, ledR * 0.34, 0, Math.PI * 2);
-  ctx.fillStyle = triggered ? '#FFD6CE' : 'rgba(252, 251, 248, 0.45)';
-  ctx.fill();
+  if (triggered) {
+    ctx.beginPath();
+    ctx.arc(ledX - ledR * 0.25, ledY - ledR * 0.25, ledR * 0.36, 0, Math.PI * 2);
+    ctx.fillStyle = DECOHERENT_COLOR.coreHex;
+    ctx.fill();
+  }
 
   ctx.restore();
 }
