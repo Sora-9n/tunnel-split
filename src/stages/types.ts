@@ -1,6 +1,6 @@
 import type { BoardConfig, PieceKind, PlacedPiece } from '../engine';
 
-export type ChapterId = 'ch1' | 'ch2' | 'ch3' | 'ch4' | 'ch5';
+export type ChapterId = 'ch1' | 'ch2' | 'ch3' | 'ch4' | 'ch5' | 'ch6';
 
 /**
  * Player-facing inventory tool categories (v2).

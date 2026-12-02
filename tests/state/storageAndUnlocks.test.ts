@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { STAGES, getStageById } from '../../src/stages';
+import { CHAPTERS, STAGES, getStageById, getStagesByChapter } from '../../src/stages';
 import {
   STORAGE_KEY,
   canPlaceAt,
@@ -154,54 +154,62 @@ describe('chapter & stage unlock logic', () => {
   it('enforces progressive chapter thresholds and supports unlockAll override', () => {
     let state: PersistedState = createDefaultPersistedState();
 
-    expect(isChapterUnlocked('ch1', state, false)).toBe(true);
-    expect(isChapterUnlocked('ch2', state, false)).toBe(false);
-    expect(isChapterUnlocked('ch3', state, false)).toBe(false);
-    expect(isChapterUnlocked('ch4', state, false)).toBe(false);
-    expect(isChapterUnlocked('ch5', state, false)).toBe(false);
+    // First chapter unlocked by default; all subsequent chapters locked
+    expect(isChapterUnlocked(CHAPTERS[0]!.id, state, false)).toBe(true);
+    for (let i = 1; i < CHAPTERS.length; i++) {
+      expect(isChapterUnlocked(CHAPTERS[i]!.id, state, false)).toBe(false);
+    }
 
-    // unlockAll unlocks every chapter and stage
-    expect(isChapterUnlocked('ch5', state, true)).toBe(true);
-    const stage18 = getStageById('18')!;
-    expect(isStageUnlocked(stage18, state, false)).toBe(false);
-    expect(isStageUnlocked(stage18, state, true)).toBe(true);
+    // unlockAll unlocks every chapter and the final stage
+    const lastChapter = CHAPTERS[CHAPTERS.length - 1]!;
+    const lastStage = STAGES[STAGES.length - 1]!;
+    expect(isChapterUnlocked(lastChapter.id, state, true)).toBe(true);
+    expect(isStageUnlocked(lastStage, state, false)).toBe(false);
+    expect(isStageUnlocked(lastStage, state, true)).toBe(true);
 
-    // Clearing 1 stage in Ch.1 is not enough for Ch.2 (needs 2)
-    state = recordStageClear(state, '01', 2, 2);
-    expect(getChapterClearCount('ch1', state)).toBe(1);
-    expect(isChapterUnlocked('ch2', state, false)).toBe(false);
+    // Progressively clear each chapter up to its next chapter's minCleared threshold
+    let totalCleared = 0;
+    let totalPar = 0;
 
-    // Clearing 2 stages in Ch.1 unlocks Ch.2
-    state = recordStageClear(state, '02', 1, 1);
-    expect(getChapterClearCount('ch1', state)).toBe(2);
-    expect(isChapterUnlocked('ch2', state, false)).toBe(true);
-    expect(isStageUnlocked(getStageById('04')!, state, false)).toBe(true);
+    for (let i = 0; i < CHAPTERS.length - 1; i++) {
+      const currentChapter = CHAPTERS[i]!;
+      const nextChapter = CHAPTERS[i + 1]!;
+      const threshold = nextChapter.unlockRule?.minCleared ?? 0;
+      const chapterStages = getStagesByChapter(currentChapter.id);
 
-    // Clearing 2 stages in Ch.2 is not enough for Ch.3 (needs 3)
-    state = recordStageClear(state, '04', 2, 2);
-    state = recordStageClear(state, '05', 4, 4);
-    expect(isChapterUnlocked('ch3', state, false)).toBe(false);
+      for (let k = 0; k < threshold - 1; k++) {
+        const s = chapterStages[k]!;
+        state = recordStageClear(state, s.id, s.par, s.par);
+        totalCleared++;
+        totalPar++;
+      }
+      expect(getChapterClearCount(currentChapter.id, state)).toBe(threshold - 1);
+      expect(isChapterUnlocked(nextChapter.id, state, false)).toBe(false);
 
-    // Clearing 3 stages in Ch.2 unlocks Ch.3
-    state = recordStageClear(state, '06', 3, 3);
-    expect(isChapterUnlocked('ch3', state, false)).toBe(true);
+      // Final required clear unlocks the next chapter (use par + 1 on last chapter transition to test non-par counting)
+      const unlockingStage = chapterStages[threshold - 1]!;
+      const overPar = i === CHAPTERS.length - 2;
+      state = recordStageClear(
+        state,
+        unlockingStage.id,
+        overPar ? unlockingStage.par + 1 : unlockingStage.par,
+        unlockingStage.par,
+      );
+      totalCleared++;
+      if (!overPar) {
+        totalPar++;
+      }
 
-    // Clearing 3 stages in Ch.3 unlocks Ch.4
-    state = recordStageClear(state, '08', 1, 1);
-    state = recordStageClear(state, '09', 3, 3);
-    state = recordStageClear(state, '10', 5, 4);
-    expect(isChapterUnlocked('ch4', state, false)).toBe(true);
-
-    // Clearing 3 stages in Ch.4 unlocks Ch.5
-    state = recordStageClear(state, '12', 3, 3);
-    state = recordStageClear(state, '13', 2, 2);
-    state = recordStageClear(state, '14', 1, 1);
-    expect(isChapterUnlocked('ch5', state, false)).toBe(true);
+      expect(getChapterClearCount(currentChapter.id, state)).toBe(threshold);
+      expect(isChapterUnlocked(nextChapter.id, state, false)).toBe(true);
+      const nextFirstStage = getStagesByChapter(nextChapter.id)[0]!;
+      expect(isStageUnlocked(nextFirstStage, state, false)).toBe(true);
+    }
 
     const progress = getTotalProgress(state);
     expect(progress).toEqual({
-      clearedCount: 11,
-      parCount: 10,
+      clearedCount: totalCleared,
+      parCount: totalPar,
       totalStages: STAGES.length,
     });
   });
@@ -236,40 +244,43 @@ describe('pieceHelpers', () => {
   });
 
   it('computes remaining inventory ignoring fixed pieces and validates placement cells', () => {
-    const stage06 = getStageById('06')!;
+    // Stage 08 (Mach-Zehnder) has fixed splitter, emitter, walls, detectors, and { mirror: 2, splitter: 1 }
+    const stage08 = getStageById('08')!;
+    const fixedPiece = stage08.board.fixedPieces![0]!;
+    const emitter = stage08.board.cells.find((c) => c.kind === 'emitter')!;
+    const wall = stage08.board.cells.find((c) => c.kind === 'wall')!;
+    const detector = stage08.board.cells.find((c) => c.kind === 'detector')!;
+    const sol0 = stage08.officialSolution[0]!;
+    const sol1 = stage08.officialSolution[1]!;
+    const sol2 = stage08.officialSolution[2]!;
+
     const placed = [
-      { kind: 'mirror_backslash' as const, x: 6, y: 1 },
-      { kind: 'splitter_backslash' as const, x: 6, y: 4 },
+      sol0,
       // Fixed pieces should not consume player inventory
-      { kind: 'splitter_backslash' as const, x: 3, y: 1, fixed: true },
+      { ...fixedPiece, fixed: true },
     ];
 
-    const remaining = getRemainingInventory(stage06, placed);
-    expect(remaining).toEqual({
-      mirror: 1,
-      splitter: 0,
-      barrier_plate: 0,
-      phase_shifter: 0,
-      energy_shifter: 0,
-      observer: 0,
-    });
+    const remaining = getRemainingInventory(stage08, placed);
+    expect(remaining.mirror).toBe((stage08.inventory.mirror ?? 0) - (sol0.kind.startsWith('mirror') ? 1 : 0));
+    expect(remaining.splitter).toBe((stage08.inventory.splitter ?? 0) - (sol0.kind.startsWith('splitter') ? 1 : 0));
 
     // Out of bounds
-    expect(canPlaceAt(stage06, placed, -1, 0)).toBe(false);
-    expect(canPlaceAt(stage06, placed, 11, 0)).toBe(false);
-    expect(canPlaceAt(stage06, placed, 0, 7)).toBe(false);
+    expect(canPlaceAt(stage08, placed, -1, 0)).toBe(false);
+    expect(canPlaceAt(stage08, placed, 11, 0)).toBe(false);
+    expect(canPlaceAt(stage08, placed, 0, 7)).toBe(false);
 
     // Emitter, wall, detector, fixed piece occupied
-    expect(canPlaceAt(stage06, placed, 1, 1)).toBe(false); // emitter
-    expect(canPlaceAt(stage06, placed, 4, 2)).toBe(false); // wall
-    expect(canPlaceAt(stage06, placed, 9, 4)).toBe(false); // detector
-    expect(canPlaceAt(stage06, placed, 3, 1)).toBe(false); // fixed splitter
+    expect(canPlaceAt(stage08, placed, emitter.x, emitter.y)).toBe(false);
+    expect(canPlaceAt(stage08, placed, wall.x, wall.y)).toBe(false);
+    expect(canPlaceAt(stage08, placed, detector.x, detector.y)).toBe(false);
+    expect(canPlaceAt(stage08, placed, fixedPiece.x, fixedPiece.y)).toBe(false);
 
     // Player placed piece occupied unless ignored (e.g. during drag move)
-    expect(canPlaceAt(stage06, placed, 6, 1)).toBe(false);
-    expect(canPlaceAt(stage06, placed, 6, 1, { x: 6, y: 1 })).toBe(true);
+    expect(canPlaceAt(stage08, placed, sol0.x, sol0.y)).toBe(false);
+    expect(canPlaceAt(stage08, placed, sol0.x, sol0.y, { x: sol0.x, y: sol0.y })).toBe(true);
 
-    // Open tile is placeable
-    expect(canPlaceAt(stage06, placed, 3, 4)).toBe(true);
+    // Open tiles (other solution positions) are placeable
+    expect(canPlaceAt(stage08, placed, sol1.x, sol1.y)).toBe(true);
+    expect(canPlaceAt(stage08, placed, sol2.x, sol2.y)).toBe(true);
   });
 });
