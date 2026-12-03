@@ -320,66 +320,6 @@ export function App() {
     rendererRef.current?.resetEffects();
   }, [placedPieces, stage.board]);
 
-  const recalculateLiveSimulation = useCallback(
-    (nextPieces: readonly PlacedPiece[]): boolean => {
-      const cur = latestRef.current;
-      const nextResult = solveBoard(cur.stage.board, nextPieces);
-      const snappedTick = Math.max(1, nextResult.ticksSimulated) + 1;
-
-      playheadTickRef.current = snappedTick;
-      lastAudioTickRef.current = snappedTick;
-      rendererRef.current?.resetEffects();
-
-      setSolveResult(nextResult);
-      setPlaybackState('completed');
-      setLiveIntensities(undefined);
-      setCurrentTick(undefined);
-
-      let triggeredClear = false;
-      if (nextResult.allDetectorsSatisfied && !cur.clearModalOpen) {
-        triggeredClear = true;
-        const piecesUsed = nextPieces.length;
-        const parAchieved = piecesUsed <= cur.stage.par;
-        soundRef.current?.playClear(parAchieved);
-
-        setPersistedState((prev) => {
-          const updated = recordStageClear(
-            prev,
-            cur.stage.id,
-            piecesUsed,
-            cur.stage.par,
-          );
-          savePersistedState(updated);
-          return updated;
-        });
-        setClearModalOpen(true);
-        showToast(
-          parAchieved
-            ? `PAR CLEAR! (${piecesUsed} / ${cur.stage.par})`
-            : `STAGE ${cur.stage.id} CLEAR!`,
-          'success',
-        );
-      }
-
-      latestRef.current = {
-        ...cur,
-        placedPieces: nextPieces,
-        solveResult: nextResult,
-        playbackState: 'completed',
-        clearModalOpen: triggeredClear ? true : cur.clearModalOpen,
-      };
-
-      soundRef.current?.updateAmbient(
-        nextResult.resonanceCount,
-        nextResult.allDetectorsSatisfied ? 1 : 0,
-        false,
-      );
-
-      return triggeredClear;
-    },
-    [showToast],
-  );
-
   const handleToggleSimulate = useCallback(() => {
     if (playbackState !== 'idle') {
       stopSimulation();
@@ -389,14 +329,13 @@ export function App() {
   }, [launchSimulation, playbackState, stopSimulation]);
 
   const commitPieces = useCallback(
-    (nextPieces: readonly PlacedPiece[]): boolean => {
+    (nextPieces: readonly PlacedPiece[]): void => {
       setHistory((prev) => pushHistory(prev, nextPieces));
       if (latestRef.current.playbackState !== 'idle') {
-        return recalculateLiveSimulation(nextPieces);
+        stopSimulation();
       }
-      return false;
     },
-    [recalculateLiveSimulation],
+    [stopSimulation],
   );
 
   const handleUndo = useCallback(() => {
@@ -408,14 +347,11 @@ export function App() {
     const nextHistory = undoHistory(history);
     setHistory(nextHistory);
     setSelectedCell(null);
-    let cleared = false;
     if (latestRef.current.playbackState !== 'idle') {
-      cleared = recalculateLiveSimulation(nextHistory.present);
+      stopSimulation();
     }
-    if (!cleared) {
-      showToast('1手戻しました', 'info');
-    }
-  }, [history, recalculateLiveSimulation, showToast]);
+    showToast('1手戻しました', 'info');
+  }, [history, showToast, stopSimulation]);
 
   const handleRedo = useCallback(() => {
     if (!canRedo(history)) {
@@ -426,14 +362,11 @@ export function App() {
     const nextHistory = redoHistory(history);
     setHistory(nextHistory);
     setSelectedCell(null);
-    let cleared = false;
     if (latestRef.current.playbackState !== 'idle') {
-      cleared = recalculateLiveSimulation(nextHistory.present);
+      stopSimulation();
     }
-    if (!cleared) {
-      showToast('1手進めました', 'info');
-    }
-  }, [history, recalculateLiveSimulation, showToast]);
+    showToast('1手進めました', 'info');
+  }, [history, showToast, stopSimulation]);
 
   const handleReset = useCallback(() => {
     if (placedPieces.length === 0) {
@@ -973,12 +906,10 @@ export function App() {
           const next = placedPieces.filter(
             (p) => !(p.x === drag.from.x && p.y === drag.from.y),
           );
-          const cleared = commitPieces(next);
+          commitPieces(next);
           setSelectedCell(null);
           soundRef.current?.playRemove();
-          if (!cleared) {
-            showToast('パーツを回収しました', 'info');
-          }
+          showToast('パーツを回収しました', 'info');
           return;
         }
 
