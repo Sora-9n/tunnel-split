@@ -26,6 +26,7 @@ export interface ToolMeta {
   readonly jaLabel: string;
   readonly enCode: string;
   readonly shortDesc: string;
+  readonly spec: string;
   readonly rotatable: boolean;
 }
 
@@ -35,6 +36,7 @@ export const TOOL_META: Readonly<Record<InventoryKind, ToolMeta>> = {
     jaLabel: '通常ミラー',
     enCode: 'MIRROR',
     shortDesc: '波を45°方向へ全反射（/・\\ 切替）',
+    spec: 'MIRROR — 100%反射（位相 π 反転）',
     rotatable: true,
   },
   splitter: {
@@ -42,6 +44,7 @@ export const TOOL_META: Readonly<Record<InventoryKind, ToolMeta>> = {
     jaLabel: 'ハーフミラー',
     enCode: '50:50 HM',
     shortDesc: '波を50:50に透過・反射し合波干渉を生む',
+    spec: 'HALF MIRROR — 50%透過 / 50%反射（反射 +π/2）',
     rotatable: true,
   },
   barrier_plate: {
@@ -49,6 +52,7 @@ export const TOOL_META: Readonly<Record<InventoryKind, ToolMeta>> = {
     jaLabel: '障壁プレート',
     enCode: 'BARRIER',
     shortDesc: '単体では減衰透過、対向障壁と共鳴条件で100%透過',
+    spec: 'BARRIER — 単体25%透過・75%反射 / 二重障壁で共鳴',
     rotatable: true,
   },
   phase_shifter: {
@@ -56,6 +60,7 @@ export const TOOL_META: Readonly<Record<InventoryKind, ToolMeta>> = {
     jaLabel: '位相シフター',
     enCode: 'PHASE π/½',
     shortDesc: '通過する波の位相を π または +π/2 シフト（回転切替）',
+    spec: 'PHASE — タップ/切替で π 反転 ⇄ +π/2',
     rotatable: true,
   },
   energy_shifter: {
@@ -63,6 +68,7 @@ export const TOOL_META: Readonly<Record<InventoryKind, ToolMeta>> = {
     jaLabel: 'エネルギーシフター',
     enCode: 'E1 ↔ E2',
     shortDesc: '通過する波のエネルギー準位を E1 ↔ E2 へ切り替える',
+    spec: 'ENERGY — 通過ごとに E1 ⇄ E2 切替',
     rotatable: false,
   },
   observer: {
@@ -70,8 +76,18 @@ export const TOOL_META: Readonly<Record<InventoryKind, ToolMeta>> = {
     jaLabel: '量子観測器',
     enCode: 'OBSERVER',
     shortDesc: '経路を観測して量子干渉を崩壊させる',
+    spec: 'OBSERVER — 経路観測で非干渉化（|A₁|²+|A₂|²）',
     rotatable: false,
   },
+};
+
+export const TOOL_SPECS: Readonly<Record<InventoryKind, string>> = {
+  mirror: TOOL_META.mirror.spec,
+  splitter: TOOL_META.splitter.spec,
+  barrier_plate: TOOL_META.barrier_plate.spec,
+  phase_shifter: TOOL_META.phase_shifter.spec,
+  energy_shifter: TOOL_META.energy_shifter.spec,
+  observer: TOOL_META.observer.spec,
 };
 
 export function defaultPieceKindForTool(tool: InventoryKind): PieceKind {
@@ -117,6 +133,20 @@ export function rotatePieceKind(kind: PieceKind): PieceKind | null {
 
 export function isRotatablePiece(kind: PieceKind): boolean {
   return rotatePieceKind(kind) !== null;
+}
+
+export function isPhaseShifterPiece(kind: PieceKind): boolean {
+  return kind === 'phase_pi' || kind === 'phase_half_pi';
+}
+
+export function getPhaseShifterModeLabel(kind: PieceKind): string | null {
+  if (kind === 'phase_pi') {
+    return 'π';
+  }
+  if (kind === 'phase_half_pi') {
+    return '+π/2';
+  }
+  return null;
 }
 
 export function getRemainingInventory(

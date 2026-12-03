@@ -44,9 +44,12 @@ describe('campaign structure (6 chapters, 30 stages)', () => {
       expect(stage.featuredGimmicks.length).toBeGreaterThan(0);
       expect(stage.par).toBeGreaterThan(0);
 
-      // Guard against legacy v1 terminology slipping back in
+      // Guard against legacy v1 terminology and outdated 1-tick tunnel warp wording slipping back in
       const textBundle = `${stage.title} ${stage.goal} ${stage.hint} ${stage.featuredGimmicks.join(' ')}`;
       expect(textBundle).not.toContain('トンネル鏡');
+      expect(textBundle).not.toContain('1 tick');
+      expect(textBundle).not.toContain('時間短縮');
+      expect(textBundle).not.toContain('短い時間で抜ける');
     });
   });
 });
@@ -379,7 +382,13 @@ describe('anti-cheat regression guards (Stages 07, 10, 15)', () => {
     ]);
     expect(rightOnlySingle.allDetectorsSatisfied).toBe(false);
 
-    // Right emitter chute bypasses via row y=2 or row y=5
+    // Right emitter chute bypasses via row y=1, y=2 or row y=5
+    expect(
+      solveBoard(s10.board, [
+        { x: 10, y: 1, kind: 'mirror_slash' },
+        { x: 7, y: 1, kind: 'mirror_backslash' },
+      ]).allDetectorsSatisfied,
+    ).toBe(false);
     expect(
       solveBoard(s10.board, [
         { x: 10, y: 2, kind: 'mirror_slash' },
@@ -413,6 +422,74 @@ describe('anti-cheat regression guards (Stages 07, 10, 15)', () => {
       { x: 2, y: 6, kind: 'mirror_backslash' },
     ]);
     expect(twoDirCheese.allDetectorsSatisfied).toBe(false);
+  });
+
+  it('Stages 09, 13, 26, and 28 block shortcut / single-arm / phase-skip bypasses under equal-speed resonance', () => {
+    // Stage 09: single-arm resonance or wrong splitter orientation fails
+    const s09 = getStageById('09')!;
+    expect(
+      solveBoard(s09.board, [
+        { kind: 'barrier_plate_v', x: 2, y: 1 },
+        { kind: 'barrier_plate_v', x: 2, y: 4 },
+        { kind: 'splitter_slash', x: 8, y: 4 },
+      ]).allDetectorsSatisfied,
+    ).toBe(false);
+
+    // Stage 13: phase_pi on lower arm or placing second +π/2 on upper arm fails
+    const s13 = getStageById('13')!;
+    expect(
+      solveBoard(s13.board, [
+        { kind: 'phase_half_pi', x: 5, y: 1 },
+        { kind: 'phase_pi', x: 5, y: 5 },
+        { kind: 'splitter_backslash', x: 8, y: 5 },
+      ]).allDetectorsSatisfied,
+    ).toBe(false);
+    expect(
+      solveBoard(s13.board, [
+        { kind: 'phase_half_pi', x: 5, y: 1 },
+        { kind: 'phase_half_pi', x: 8, y: 3 },
+        { kind: 'splitter_backslash', x: 8, y: 5 },
+      ]).allDetectorsSatisfied,
+    ).toBe(false);
+
+    // Stage 26: upper-arm-only 50% beam cannot open 55% gate, and pre-barrier recombine fails
+    const s26 = getStageById('26')!;
+    expect(
+      solveBoard(s26.board, [
+        { kind: 'phase_half_pi', x: 5, y: 2 },
+        { kind: 'mirror_backslash', x: 8, y: 2 },
+      ]).allDetectorsSatisfied,
+    ).toBe(false);
+    expect(
+      solveBoard(s26.board, [
+        { kind: 'mirror_backslash', x: 1, y: 3 },
+        { kind: 'mirror_slash', x: 3, y: 3 },
+        { kind: 'splitter_backslash', x: 3, y: 2 },
+        { kind: 'phase_half_pi', x: 5, y: 2 },
+      ]).allDetectorsSatisfied,
+    ).toBe(false);
+
+    // Stage 28: row-3 shortcut blocked by walls, and mirror cannot substitute for observer
+    const s28 = getStageById('28')!;
+    expect(
+      solveBoard(s28.board, [
+        { kind: 'mirror_slash', x: 1, y: 0 },
+        { kind: 'phase_half_pi', x: 3, y: 0 },
+        { kind: 'mirror_backslash', x: 2, y: 3 },
+        { kind: 'splitter_backslash', x: 6, y: 3 },
+        { kind: 'observer', x: 9, y: 4 },
+      ]).allDetectorsSatisfied,
+    ).toBe(false);
+    expect(
+      solveBoard(s28.board, [
+        { kind: 'mirror_slash', x: 1, y: 0 },
+        { kind: 'phase_half_pi', x: 3, y: 0 },
+        { kind: 'mirror_backslash', x: 2, y: 4 },
+        { kind: 'phase_pi', x: 3, y: 4 },
+        { kind: 'splitter_backslash', x: 6, y: 3 },
+        { kind: 'mirror_slash', x: 9, y: 4 },
+      ]).allDetectorsSatisfied,
+    ).toBe(false);
   });
 });
 

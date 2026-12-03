@@ -9,8 +9,8 @@ import type { StageDefinition } from './types';
  *  07 (Discovery, Par 3): Two 25% attenuated beams through single standard barriers
  *      recombine constructively at a half mirror to restore 50% intensity
  *  08 (Core, Par 3): Symmetric Mach-Zehnder interferometer (100% bright + 0% dark port)
- *  09 (Combination, Par 3): Asymmetric arm lengths synchronized via L=3 vs L=1 double-barrier
- *      resonance (1-tick cavity traversal) into constructive interference
+ *  09 (Combination, Par 3): Equal-length dual-resonance Mach-Zehnder (L=3 upper + L=1 lower)
+ *      synchronized into constructive interference with dark port
  *  10 (Chapter Boss, Par 5): Cascaded resonant Mach-Zehnder + single-barrier 25% tunneling +
  *      second-stage half-mirror restoration with dual dark ports
  */
@@ -105,30 +105,30 @@ export const CH02_STAGES: readonly StageDefinition[] = [
     chapterId: 'ch2',
     title: '共鳴と干渉の同期',
     subtitleEn: 'RESONANT SYNC',
-    goal: '長さの異なる 2 経路を共鳴透過で同時到達させ、強め合う干渉で 100% 出力とダークポートを実現しよう。',
-    hint: '共鳴透過は空洞の長さにかかわらず 1 tick で通過します。距離が長い上腕には、より広い共鳴空洞（L=3）を使ってみましょう。',
+    goal: '上下 2 本の経路をそれぞれ二重障壁で共鳴透過させ、等距離のまま同時合波して 100% 出力とダークポートを実現しよう。',
+    hint: '共鳴透過も通常伝播と同じ等速で進みます。上下 2 つの高障壁の手前に障壁プレートを置いて L=3 / L=1 の共鳴空洞を作り、右下の交点にハーフミラーを置いて同時合波しましょう。',
     board: {
       cells: [
-        { kind: 'emitter', x: 0, y: 2, dir: 'E' },
-        ...wallCol(6, [0, 2, 3, 5, 6]),
+        { kind: 'emitter', x: 0, y: 1, dir: 'E' },
+        ...wallCol(6, [0, 2, 3]),
+        ...wallRow(3, [4, 5]),
+        ...wallCol(4, [5, 6]),
         { kind: 'high_barrier', x: 6, y: 1 },
-        { kind: 'high_barrier', x: 6, y: 4 },
-        { kind: 'detector', id: 'D1', x: 8, y: 6, targetIntensity: 0.95 },
-        { kind: 'dark_detector', id: 'DARK1', x: 10, y: 4, maxIntensity: 0.05 },
+        { kind: 'high_barrier', x: 4, y: 4 },
+        { kind: 'detector', id: 'D1', x: 10, y: 4, targetIntensity: 0.95 },
+        { kind: 'dark_detector', id: 'DARK1', x: 8, y: 6, maxIntensity: 0.05 },
       ],
       fixedPieces: [
-        { kind: 'splitter_slash', x: 1, y: 2, fixed: true },
-        { kind: 'mirror_slash', x: 1, y: 1, fixed: true },
+        { kind: 'splitter_backslash', x: 1, y: 1, fixed: true },
         { kind: 'mirror_backslash', x: 8, y: 1, fixed: true },
-        { kind: 'mirror_backslash', x: 2, y: 2, fixed: true },
-        { kind: 'mirror_backslash', x: 2, y: 4, fixed: true },
+        { kind: 'mirror_backslash', x: 1, y: 4, fixed: true },
       ],
     },
     inventory: { barrier_plate: 2, splitter: 1 },
     par: 3,
     officialSolution: [
       { kind: 'barrier_plate_v', x: 2, y: 1 },
-      { kind: 'barrier_plate_v', x: 4, y: 4 },
+      { kind: 'barrier_plate_v', x: 2, y: 4 },
       { kind: 'splitter_backslash', x: 8, y: 4 },
     ],
     featuredGimmicks: ['二重障壁共鳴（L=1 / L=3）', '強め合う干渉', 'ダークポート'],
@@ -144,7 +144,7 @@ export const CH02_STAGES: readonly StageDefinition[] = [
     board: {
       cells: [
         { kind: 'emitter', x: 0, y: 0, dir: 'E' },
-        { kind: 'emitter', x: 10, y: 1, dir: 'S' },
+        { kind: 'emitter', x: 10, y: 0, dir: 'S' },
         ...wallCol(4, [1, 2, 3]),
         ...wallRow(3, [0, 2, 3]),
         { kind: 'high_barrier', x: 4, y: 0 },
@@ -154,7 +154,7 @@ export const CH02_STAGES: readonly StageDefinition[] = [
         { kind: 'wall', x: 7, y: 0 },
         { kind: 'wall', x: 8, y: 1 },
         { kind: 'wall', x: 8, y: 3 },
-        ...wallCol(9, [1, 2, 3, 5]),
+        ...wallCol(9, [0, 1, 2, 3, 5]),
         { kind: 'barrier', x: 9, y: 6 },
         { kind: 'dark_detector', id: 'DARK1', x: 5, y: 6, maxIntensity: 0.05 },
         { kind: 'dark_detector', id: 'DARK2', x: 9, y: 4, maxIntensity: 0.05 },

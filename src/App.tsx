@@ -15,6 +15,7 @@ import {
   HintDrawer,
   MobileActionBar,
   PaletteBar,
+  PhaseCycleRing,
   StageSelectModal,
   ToastBanner,
   type ToastMessage,
@@ -198,6 +199,7 @@ export function App() {
     selectedCell,
     reducedMotion,
     persistedState,
+    clearModalOpen,
   });
   latestRef.current = {
     stage,
@@ -208,6 +210,7 @@ export function App() {
     selectedCell,
     reducedMotion,
     persistedState,
+    clearModalOpen,
   };
 
   // Initialize SoundEngine once
@@ -285,6 +288,12 @@ export function App() {
     setClearModalOpen(false);
     playheadTickRef.current = 0;
     lastAudioTickRef.current = -1;
+    latestRef.current = {
+      ...latestRef.current,
+      playbackState: 'idle',
+      solveResult: null,
+      clearModalOpen: false,
+    };
     rendererRef.current?.resetEffects();
     soundRef.current?.stopAmbient();
   }, []);
@@ -302,8 +311,74 @@ export function App() {
     setCurrentTick(0);
     playheadTickRef.current = 0;
     lastAudioTickRef.current = -1;
+    latestRef.current = {
+      ...latestRef.current,
+      playbackState: 'running',
+      solveResult: result,
+      clearModalOpen: false,
+    };
     rendererRef.current?.resetEffects();
   }, [placedPieces, stage.board]);
+
+  const recalculateLiveSimulation = useCallback(
+    (nextPieces: readonly PlacedPiece[]): boolean => {
+      const cur = latestRef.current;
+      const nextResult = solveBoard(cur.stage.board, nextPieces);
+      const snappedTick = Math.max(1, nextResult.ticksSimulated) + 1;
+
+      playheadTickRef.current = snappedTick;
+      lastAudioTickRef.current = snappedTick;
+      rendererRef.current?.resetEffects();
+
+      setSolveResult(nextResult);
+      setPlaybackState('completed');
+      setLiveIntensities(undefined);
+      setCurrentTick(undefined);
+
+      let triggeredClear = false;
+      if (nextResult.allDetectorsSatisfied && !cur.clearModalOpen) {
+        triggeredClear = true;
+        const piecesUsed = nextPieces.length;
+        const parAchieved = piecesUsed <= cur.stage.par;
+        soundRef.current?.playClear(parAchieved);
+
+        setPersistedState((prev) => {
+          const updated = recordStageClear(
+            prev,
+            cur.stage.id,
+            piecesUsed,
+            cur.stage.par,
+          );
+          savePersistedState(updated);
+          return updated;
+        });
+        setClearModalOpen(true);
+        showToast(
+          parAchieved
+            ? `PAR CLEAR! (${piecesUsed} / ${cur.stage.par})`
+            : `STAGE ${cur.stage.id} CLEAR!`,
+          'success',
+        );
+      }
+
+      latestRef.current = {
+        ...cur,
+        placedPieces: nextPieces,
+        solveResult: nextResult,
+        playbackState: 'completed',
+        clearModalOpen: triggeredClear ? true : cur.clearModalOpen,
+      };
+
+      soundRef.current?.updateAmbient(
+        nextResult.resonanceCount,
+        nextResult.allDetectorsSatisfied ? 1 : 0,
+        false,
+      );
+
+      return triggeredClear;
+    },
+    [showToast],
+  );
 
   const handleToggleSimulate = useCallback(() => {
     if (playbackState !== 'idle') {
@@ -314,13 +389,14 @@ export function App() {
   }, [launchSimulation, playbackState, stopSimulation]);
 
   const commitPieces = useCallback(
-    (nextPieces: readonly PlacedPiece[]) => {
+    (nextPieces: readonly PlacedPiece[]): boolean => {
       setHistory((prev) => pushHistory(prev, nextPieces));
       if (latestRef.current.playbackState !== 'idle') {
-        stopSimulation();
+        return recalculateLiveSimulation(nextPieces);
       }
+      return false;
     },
-    [stopSimulation],
+    [recalculateLiveSimulation],
   );
 
   const handleUndo = useCallback(() => {
@@ -329,13 +405,17 @@ export function App() {
     }
     soundRef.current?.unlock();
     soundRef.current?.playUndo();
-    setHistory((prev) => undoHistory(prev));
+    const nextHistory = undoHistory(history);
+    setHistory(nextHistory);
     setSelectedCell(null);
-    if (playbackState !== 'idle') {
-      stopSimulation();
+    let cleared = false;
+    if (latestRef.current.playbackState !== 'idle') {
+      cleared = recalculateLiveSimulation(nextHistory.present);
     }
-    showToast('1手戻しました', 'info');
-  }, [history, playbackState, showToast, stopSimulation]);
+    if (!cleared) {
+      showToast('1手戻しました', 'info');
+    }
+  }, [history, recalculateLiveSimulation, showToast]);
 
   const handleRedo = useCallback(() => {
     if (!canRedo(history)) {
@@ -343,13 +423,17 @@ export function App() {
     }
     soundRef.current?.unlock();
     soundRef.current?.playRedo();
-    setHistory((prev) => redoHistory(prev));
+    const nextHistory = redoHistory(history);
+    setHistory(nextHistory);
     setSelectedCell(null);
-    if (playbackState !== 'idle') {
-      stopSimulation();
+    let cleared = false;
+    if (latestRef.current.playbackState !== 'idle') {
+      cleared = recalculateLiveSimulation(nextHistory.present);
     }
-    showToast('1手進めました', 'info');
-  }, [history, playbackState, showToast, stopSimulation]);
+    if (!cleared) {
+      showToast('1手進めました', 'info');
+    }
+  }, [history, recalculateLiveSimulation, showToast]);
 
   const handleReset = useCallback(() => {
     if (placedPieces.length === 0) {
@@ -678,6 +762,7 @@ export function App() {
           soundRef.current?.unlock();
           soundRef.current?.playSelect();
           setSelectedTool(tool);
+          setSelectedCell(null);
         }
       }
     };
@@ -888,10 +973,12 @@ export function App() {
           const next = placedPieces.filter(
             (p) => !(p.x === drag.from.x && p.y === drag.from.y),
           );
-          commitPieces(next);
+          const cleared = commitPieces(next);
           setSelectedCell(null);
           soundRef.current?.playRemove();
-          showToast('パーツを回収しました', 'info');
+          if (!cleared) {
+            showToast('パーツを回収しました', 'info');
+          }
           return;
         }
 
@@ -1028,23 +1115,28 @@ export function App() {
           reducedMotion={reducedMotion}
         />
 
-        <div className="ts-board-frame" ref={boardFrameRef}>
-          <canvas
-            ref={canvasRef}
-            className={`ts-canvas${isDraggingUI ? ' ts-canvas--dragging' : ''}`}
-            aria-label={`TUNNEL SPLIT 光学ベンチ ステージ ${stage.id} ${stage.title}`}
-            onPointerDown={handleCanvasPointerDown}
-            onPointerMove={handleCanvasPointerMove}
-            onPointerUp={handleCanvasPointerUp}
-            onPointerCancel={handleCanvasPointerUp}
-            onPointerLeave={handleCanvasPointerLeave}
-            onContextMenu={handleCanvasContextMenu}
-          />
+        <div className="ts-board-stage">
+          <div className="ts-board-frame" ref={boardFrameRef}>
+            <canvas
+              ref={canvasRef}
+              className={`ts-canvas${isDraggingUI ? ' ts-canvas--dragging' : ''}`}
+              aria-label={`TUNNEL SPLIT 光学ベンチ ステージ ${stage.id} ${stage.title}`}
+              onPointerDown={handleCanvasPointerDown}
+              onPointerMove={handleCanvasPointerMove}
+              onPointerUp={handleCanvasPointerUp}
+              onPointerCancel={handleCanvasPointerUp}
+              onPointerLeave={handleCanvasPointerLeave}
+              onContextMenu={handleCanvasContextMenu}
+            />
+          </div>
+
+          <PhaseCycleRing phaseViewActive={phaseView} />
         </div>
 
         <PaletteBar
           stage={stage}
           selectedTool={selectedTool}
+          selectedPiece={selectedPiece}
           remainingInventory={remainingInventory}
           placedCount={placedPieces.length}
           isSimulating={isWaveActive}
@@ -1052,8 +1144,11 @@ export function App() {
             soundRef.current?.unlock();
             soundRef.current?.playSelect();
             setSelectedTool(tool);
+            setSelectedCell(null);
           }}
           onToggleSimulate={handleToggleSimulate}
+          onRotateSelected={handleRotateSelected}
+          onRemoveSelected={handleRemoveSelected}
         />
 
         <MobileActionBar

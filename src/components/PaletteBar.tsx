@@ -1,14 +1,28 @@
-import type { InventoryKind, StageDefinition } from '../stages';
-import { INVENTORY_ORDER, TOOL_META } from '../state';
+import type { PlacedPiece } from '../engine';
+import {
+  pieceKindToInventoryKind,
+  type InventoryKind,
+  type StageDefinition,
+} from '../stages';
+import {
+  getPhaseShifterModeLabel,
+  INVENTORY_ORDER,
+  isPhaseShifterPiece,
+  isRotatablePiece,
+  TOOL_META,
+} from '../state';
 
 export interface PaletteBarProps {
   readonly stage: StageDefinition;
   readonly selectedTool: InventoryKind | null;
+  readonly selectedPiece?: PlacedPiece | null;
   readonly remainingInventory: Readonly<Record<InventoryKind, number>>;
   readonly placedCount: number;
   readonly isSimulating: boolean;
   readonly onSelectTool: (tool: InventoryKind) => void;
   readonly onToggleSimulate: () => void;
+  readonly onRotateSelected?: () => void;
+  readonly onRemoveSelected?: () => void;
 }
 
 function ToolIcon({ kind }: { readonly kind: InventoryKind }) {
@@ -173,106 +187,229 @@ function ToolIcon({ kind }: { readonly kind: InventoryKind }) {
 export function PaletteBar({
   stage,
   selectedTool,
+  selectedPiece = null,
   remainingInventory,
   placedCount,
   isSimulating,
   onSelectTool,
   onToggleSimulate,
+  onRotateSelected,
+  onRemoveSelected,
 }: PaletteBarProps) {
   const availableTools = INVENTORY_ORDER.filter(
     (kind) => (stage.inventory[kind] ?? 0) > 0,
   );
   const withinPar = placedCount <= stage.par;
 
+  const activeToolKind: InventoryKind | null = selectedPiece
+    ? pieceKindToInventoryKind(selectedPiece.kind)
+    : (selectedTool ?? availableTools[0] ?? null);
+  const activeSpec = activeToolKind ? TOOL_META[activeToolKind].spec : null;
+
+  const isEditablePiece = selectedPiece !== null && !selectedPiece.fixed;
+  const canRotateSelected =
+    isEditablePiece && isRotatablePiece(selectedPiece.kind);
+  const isSelectedPhaseShifter =
+    selectedPiece !== null && isPhaseShifterPiece(selectedPiece.kind);
+  const phaseModeLabel = selectedPiece
+    ? getPhaseShifterModeLabel(selectedPiece.kind)
+    : null;
+
   return (
     <section className="ts-palette-bar" aria-label="光学パーツパレットと発射操作">
-      <div className="ts-tool-list" role="toolbar" aria-label="配置パーツ選択">
-        {availableTools.map((kind, idx) => {
-          const meta = TOOL_META[kind];
-          const remaining = remainingInventory[kind] ?? 0;
-          const total = stage.inventory[kind] ?? 0;
-          const isSelected = selectedTool === kind;
-          const isDepleted = remaining <= 0;
+      <div className="ts-palette-main">
+        <div className="ts-tool-list" role="toolbar" aria-label="配置パーツ選択">
+          {availableTools.map((kind, idx) => {
+            const meta = TOOL_META[kind];
+            const remaining = remainingInventory[kind] ?? 0;
+            const total = stage.inventory[kind] ?? 0;
+            const isSelected = selectedTool === kind;
+            const isDepleted = remaining <= 0;
 
-          return (
-            <button
-              key={kind}
-              type="button"
-              className={`ts-tool-btn${isSelected ? ' ts-tool-btn--selected' : ''}${
-                isDepleted ? ' ts-tool-btn--empty' : ''
-              }`}
-              aria-pressed={isSelected}
-              aria-label={`${meta.jaLabel}（${meta.enCode}）残り ${remaining} / ${total}`}
-              title={`${meta.jaLabel}: ${meta.shortDesc} [${idx + 1}]`}
-              onClick={() => onSelectTool(kind)}
-            >
-              <span className="ts-tool-icon-wrap">
-                <ToolIcon kind={kind} />
-              </span>
-              <span className="ts-tool-text">
-                <span className="ts-tool-en">{meta.enCode}</span>
-                <span className="ts-tool-ja">{meta.jaLabel}</span>
-              </span>
-              <span
-                className={`ts-tool-count${isDepleted ? ' ts-tool-count--zero' : ''}`}
-                aria-hidden="true"
+            return (
+              <button
+                key={kind}
+                type="button"
+                className={`ts-tool-btn${isSelected ? ' ts-tool-btn--selected' : ''}${
+                  isDepleted ? ' ts-tool-btn--empty' : ''
+                }`}
+                aria-pressed={isSelected}
+                aria-label={`${meta.jaLabel}（${meta.enCode}）残り ${remaining} / ${total}`}
+                title={`${meta.spec} [${idx + 1}]`}
+                onClick={() => onSelectTool(kind)}
               >
-                ×{remaining}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="ts-palette-controls">
-        <div
-          className={`ts-par-meter${
-            placedCount > 0 && !withinPar ? ' ts-par-meter--over' : ''
-          }`}
-          aria-label={`配置数 ${placedCount}、PAR ${stage.par}`}
-        >
-          <span className="ts-par-meter-label">PIECES / PAR</span>
-          <span className="ts-par-meter-value">
-            <strong>{placedCount}</strong>
-            <span className="ts-par-meter-sep">/</span>
-            <span>{stage.par}</span>
-          </span>
+                <span className="ts-tool-icon-wrap">
+                  <ToolIcon kind={kind} />
+                </span>
+                <span className="ts-tool-text">
+                  <span className="ts-tool-en">{meta.enCode}</span>
+                  <span className="ts-tool-ja">{meta.jaLabel}</span>
+                </span>
+                <span
+                  className={`ts-tool-count${isDepleted ? ' ts-tool-count--zero' : ''}`}
+                  aria-hidden="true"
+                >
+                  ×{remaining}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
-        <button
-          type="button"
-          className={`ts-fire-btn${isSimulating ? ' ts-fire-btn--running' : ''}`}
-          aria-pressed={isSimulating}
-          aria-label={isSimulating ? '波動シミュレーションを停止 (Space)' : '波動を発射 (Space)'}
-          onClick={onToggleSimulate}
-        >
-          {isSimulating ? (
-            <svg
-              className="ts-icon"
-              viewBox="0 0 18 18"
-              width="16"
-              height="16"
-              fill="currentColor"
-              aria-hidden="true"
-            >
-              <rect x="4" y="4" width="10" height="10" rx="1.5" />
-            </svg>
-          ) : (
-            <svg
-              className="ts-icon"
-              viewBox="0 0 18 18"
-              width="16"
-              height="16"
-              fill="currentColor"
-              aria-hidden="true"
-            >
-              <path d="M5 3.5l10 5.5-10 5.5V3.5z" />
-            </svg>
-          )}
-          <span className="ts-fire-label">{isSimulating ? '停止' : '発射'}</span>
-          <kbd className="ts-kbd">Space</kbd>
-        </button>
+        <div className="ts-palette-controls">
+          <div
+            className={`ts-par-meter${
+              placedCount > 0 && !withinPar ? ' ts-par-meter--over' : ''
+            }`}
+            aria-label={`配置数 ${placedCount}、PAR ${stage.par}`}
+          >
+            <span className="ts-par-meter-label">PIECES / PAR</span>
+            <span className="ts-par-meter-value">
+              <strong>{placedCount}</strong>
+              <span className="ts-par-meter-sep">/</span>
+              <span>{stage.par}</span>
+            </span>
+          </div>
+
+          <button
+            type="button"
+            className={`ts-fire-btn${isSimulating ? ' ts-fire-btn--running' : ''}`}
+            aria-pressed={isSimulating}
+            aria-label={isSimulating ? '波動シミュレーションを停止 (Space)' : '波動を発射 (Space)'}
+            onClick={onToggleSimulate}
+          >
+            {isSimulating ? (
+              <svg
+                className="ts-icon"
+                viewBox="0 0 18 18"
+                width="16"
+                height="16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <rect x="4" y="4" width="10" height="10" rx="1.5" />
+              </svg>
+            ) : (
+              <svg
+                className="ts-icon"
+                viewBox="0 0 18 18"
+                width="16"
+                height="16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path d="M5 3.5l10 5.5-10 5.5V3.5z" />
+              </svg>
+            )}
+            <span className="ts-fire-label">{isSimulating ? '停止' : '発射'}</span>
+            <kbd className="ts-kbd">Space</kbd>
+          </button>
+        </div>
       </div>
+
+      {activeSpec ? (
+        <div
+          className="ts-palette-readout"
+          data-testid="palette-spec-readout"
+          aria-live="polite"
+        >
+          <div className="ts-palette-spec-wrap">
+            <span
+              className={`ts-spec-led${
+                isSelectedPhaseShifter ? ' ts-spec-led--phase' : ''
+              }`}
+              aria-hidden="true"
+            />
+            <span className="ts-palette-spec-text" title={activeSpec}>
+              {activeSpec}
+            </span>
+            {phaseModeLabel ? (
+              <span className="ts-spec-mode-pill" aria-label={`現在のシフト量 ${phaseModeLabel}`}>
+                {phaseModeLabel}
+              </span>
+            ) : null}
+          </div>
+
+          {isEditablePiece ? (
+            <div className="ts-palette-readout-actions">
+              {canRotateSelected && onRotateSelected ? (
+                <button
+                  type="button"
+                  className={`ts-inline-action-btn${
+                    isSelectedPhaseShifter ? ' ts-inline-action-btn--phase' : ''
+                  }`}
+                  onClick={onRotateSelected}
+                  aria-label={
+                    isSelectedPhaseShifter
+                      ? '選択中の位相シフターを切替 (π / π/2)'
+                      : '選択中のパーツを回転'
+                  }
+                  title={
+                    isSelectedPhaseShifter
+                      ? '位相シフト量を π ⇄ +π/2 で切替'
+                      : '選択中のパーツを回転'
+                  }
+                >
+                  {isSelectedPhaseShifter ? (
+                    <svg
+                      className="ts-icon"
+                      viewBox="0 0 18 18"
+                      width="13"
+                      height="13"
+                      fill="none"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="M4 6.5h9.5M11 4l2.5 2.5L11 9M14 11.5H4.5M7 9l-2.5 2.5L7 14"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  ) : (
+                    <svg
+                      className="ts-icon"
+                      viewBox="0 0 18 18"
+                      width="13"
+                      height="13"
+                      fill="none"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="M14 9a5 5 0 1 1-1.5-3.5"
+                        stroke="currentColor"
+                        strokeWidth="1.7"
+                        strokeLinecap="round"
+                      />
+                      <path
+                        d="M12.5 2.5v3.2H9.3"
+                        stroke="currentColor"
+                        strokeWidth="1.7"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  )}
+                  <span>{isSelectedPhaseShifter ? '切替 (π / π/2)' : '回転'}</span>
+                </button>
+              ) : null}
+
+              {onRemoveSelected ? (
+                <button
+                  type="button"
+                  className="ts-inline-action-btn ts-inline-action-btn--danger"
+                  onClick={onRemoveSelected}
+                  aria-label="選択中のパーツを回収"
+                  title="選択中のパーツを回収 (Delete)"
+                >
+                  <span>回収</span>
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </section>
   );
 }

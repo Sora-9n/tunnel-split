@@ -69,6 +69,8 @@ export interface WaveSegment {
   readonly to: Coord;
   readonly dir: Dir;
   readonly tick: number;
+  /** Travel duration in ticks (1 for normal steps, L + 1 for resonant tunnel steps). */
+  readonly durationTicks?: number;
   readonly amp: Complex;
   readonly intensity: number;
   readonly energy: EnergyLevel;

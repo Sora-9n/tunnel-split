@@ -6,3 +6,4 @@ export * from './HintDrawer';
 export * from './StageSelectModal';
 export * from './ClearModal';
 export * from './ToastBanner';
+export * from './PhaseCycleRing';

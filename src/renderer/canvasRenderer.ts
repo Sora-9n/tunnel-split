@@ -723,22 +723,25 @@ export class TunnelSplitRenderer {
     nowMs: number,
     reducedMotion: boolean,
   ): void {
-    const activeByCavity = new Map<string, StandingWaveEvent>();
+    const activeByCavity = new Map<string, { sw: StandingWaveEvent; revealTick: number }>();
     for (const sw of solve.standingWaves) {
-      if (sw.tick > playheadTick) {
+      const cellDist =
+        Math.abs(sw.x - sw.plateCoord.x) + Math.abs(sw.y - sw.plateCoord.y);
+      const revealTick = sw.tick + Math.max(0, cellDist - 0.5);
+      if (revealTick > playheadTick) {
         continue;
       }
       const key = `${sw.x},${sw.y}|${sw.orientation}`;
       const existing = activeByCavity.get(key);
-      if (!existing || sw.intensity >= existing.intensity) {
-        activeByCavity.set(key, sw);
+      if (!existing || sw.intensity >= existing.sw.intensity) {
+        activeByCavity.set(key, { sw, revealTick });
       }
     }
 
     const s = metrics.cellSize;
-    for (const sw of activeByCavity.values()) {
+    for (const { sw, revealTick } of activeByCavity.values()) {
       const center = this.cellCenter(sw.x, sw.y);
-      const entryT = clamp((playheadTick - sw.tick) * 2.2, 0.2, 1);
+      const entryT = clamp((playheadTick - revealTick) * 2.2, 0.2, 1);
       const isCoherent = sw.tag === COHERENT_TAG;
       const phaseColor = isCoherent
         ? phaseToNeonColor(complexPhase(sw.amp))
@@ -860,7 +863,8 @@ export class TunnelSplitRenderer {
       if (seg.tick > playheadTick) {
         continue;
       }
-      const progress = clamp(playheadTick - seg.tick, 0, 1);
+      const duration = Math.max(1, seg.durationTicks ?? 1);
+      const progress = clamp((playheadTick - seg.tick) / duration, 0, 1);
       if (progress <= 0.001) {
         continue;
       }
@@ -1457,7 +1461,8 @@ export class TunnelSplitRenderer {
       if (seg.tick > playheadTick) {
         continue;
       }
-      const progress = clamp(playheadTick - seg.tick, 0, 1);
+      const duration = Math.max(1, seg.durationTicks ?? 1);
+      const progress = clamp((playheadTick - seg.tick) / duration, 0, 1);
       if (progress < 0.32) {
         continue;
       }

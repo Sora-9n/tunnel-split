@@ -72,6 +72,7 @@ interface RawSegment {
   readonly to: Coord;
   readonly dir: Dir;
   readonly tick: number;
+  readonly durationTicks: number;
   readonly amp: Complex;
   readonly energy: EnergyLevel;
   readonly tag: CoherenceTag;
@@ -208,9 +209,15 @@ export function solveBoard(
   const activatedCavities = new Set<string>();
 
   let frontier = initialFrontier;
+  const delayedArrivals = new Map<number, WavePacket[]>();
+  let remainingDelayedCount = 0;
   let ticksSimulated = 0;
 
-  for (let tick = 0; tick < maxTicks && frontier.length > 0; tick++) {
+  for (
+    let tick = 0;
+    tick < maxTicks && (frontier.length > 0 || remainingDelayedCount > 0);
+    tick++
+  ) {
     ticksSimulated = tick + 1;
 
     // 1. Pre-evaluate all intensity gates active on this tick.
@@ -262,6 +269,7 @@ export function solveBoard(
       tag: CoherenceTag,
       kind: SegmentKind,
       tunneledIntoBarrier: boolean,
+      durationTicks = 1,
     ): void => {
       if (!isInBounds(toX, toY, cols, rows)) {
         return;
@@ -271,12 +279,13 @@ export function solveBoard(
         to: { x: toX, y: toY },
         dir,
         tick,
+        durationTicks,
         amp,
         energy,
         tag,
         kind,
       });
-      nextCandidates.push({
+      const nextPacket: WavePacket = {
         x: toX,
         y: toY,
         dir,
@@ -285,7 +294,19 @@ export function solveBoard(
         tag,
         justEmitted: false,
         tunneledIntoBarrier,
-      });
+      };
+      if (durationTicks <= 1) {
+        nextCandidates.push(nextPacket);
+      } else {
+        const arrivalTick = tick + durationTicks;
+        const bucket = delayedArrivals.get(arrivalTick);
+        if (bucket) {
+          bucket.push(nextPacket);
+        } else {
+          delayedArrivals.set(arrivalTick, [nextPacket]);
+        }
+        remainingDelayedCount++;
+      }
     };
 
     const emitNormalStep = (
@@ -297,7 +318,7 @@ export function solveBoard(
       tag: CoherenceTag,
     ): void => {
       const d = DIR_DELTA[dir];
-      emitStep(x, y, x + d.x, y + d.y, dir, amp, energy, tag, 'normal', false);
+      emitStep(x, y, x + d.x, y + d.y, dir, amp, energy, tag, 'normal', false, 1);
     };
 
     const handleBarrierInteraction = (
@@ -343,6 +364,7 @@ export function solveBoard(
           tag,
           'tunnel',
           true,
+          res.cavityLength + 1,
         );
         return;
       }
@@ -532,7 +554,7 @@ export function solveBoard(
     // 3. Merge overlapping segments on this tick by (from, to, dir, energy, tag, kind).
     const segmentGroups = new Map<string, { base: RawSegment; amp: Complex }>();
     for (const seg of rawSegments) {
-      const segKey = `${seg.from.x},${seg.from.y}->${seg.to.x},${seg.to.y}|${seg.dir}|E${seg.energy}|${seg.tag}|${seg.kind}`;
+      const segKey = `${seg.from.x},${seg.from.y}->${seg.to.x},${seg.to.y}|${seg.dir}|E${seg.energy}|${seg.tag}|${seg.kind}|${seg.durationTicks}`;
       const existing = segmentGroups.get(segKey);
       if (existing) {
         existing.amp = addComplex(existing.amp, seg.amp);
@@ -548,6 +570,7 @@ export function solveBoard(
           to: base.to,
           dir: base.dir,
           tick: base.tick,
+          durationTicks: base.durationTicks,
           amp,
           intensity,
           energy: base.energy,
@@ -558,6 +581,13 @@ export function solveBoard(
     }
 
     // 4. Merge next-tick wave packets by (x, y, dir, energy, tag, tunneledIntoBarrier).
+    const arrivingNextTick = delayedArrivals.get(tick + 1);
+    if (arrivingNextTick) {
+      nextCandidates.push(...arrivingNextTick);
+      remainingDelayedCount -= arrivingNextTick.length;
+      delayedArrivals.delete(tick + 1);
+    }
+
     const packetGroups = new Map<
       string,
       {
@@ -618,7 +648,7 @@ export function solveBoard(
   }
 
   // Drain any packets arriving directly on a detector at tick === maxTicks.
-  let remainingNonDetector = false;
+  let remainingNonDetector = remainingDelayedCount > 0;
   for (const packet of frontier) {
     const key = cellKey(packet.x, packet.y);
     const det = detectorsByKey.get(key);

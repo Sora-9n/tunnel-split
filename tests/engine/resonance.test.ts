@@ -420,4 +420,91 @@ describe('v2 double-barrier resonant tunneling (round-trip phase Φ = 2 k_E L + 
     expect(mirrorGapRes.standingWaves).toHaveLength(0);
     expect(mirrorGapRes.detectors['d1']?.receivedIntensity).toBe(0);
   });
+
+  it('traverses L=1, L=2, L=3 resonant cavities at equal speed (durationTicks = L+1) matching free-propagation arrival ticks', () => {
+    const freeBoard: BoardConfig = {
+      cells: [
+        { kind: 'emitter', x: 0, y: 3, dir: 'E' },
+        { kind: 'detector', id: 'd', x: 9, y: 3, targetIntensity: 0.99 },
+      ],
+    };
+    const freeRes = solveBoard(freeBoard);
+    const freeArrivalTick = freeRes.detectors['d']?.hits[0]?.tick;
+    expect(freeArrivalTick).toBe(9);
+    expect(freeRes.segments.every((s) => s.durationTicks === 1)).toBe(true);
+
+    // L=1 (E1): plate at (2,3), empty (3,3), high_barrier at (4,3) -> durationTicks = 2
+    const l1Board: BoardConfig = {
+      cells: [
+        { kind: 'emitter', x: 0, y: 3, dir: 'E' },
+        { kind: 'high_barrier', x: 4, y: 3 },
+        { kind: 'detector', id: 'd', x: 9, y: 3, targetIntensity: 0.99 },
+      ],
+    };
+    const l1Res = solveBoard(l1Board, [{ kind: 'barrier_plate_v', x: 2, y: 3 }]);
+    const l1Tunnel = l1Res.segments.find((s) => s.kind === 'tunnel');
+    expect(l1Tunnel?.tick).toBe(2);
+    expect(l1Tunnel?.durationTicks).toBe(2);
+    expect(l1Res.detectors['d']?.hits[0]?.tick).toBe(freeArrivalTick);
+    expect(l1Res.truncatedByMaxTicks).toBe(false);
+
+    // L=2 (E1 + phase_half_pi): plate at (2,3), cavity (3,3),(4,3), high_barrier at (5,3) -> durationTicks = 3
+    const l2Board: BoardConfig = {
+      cells: [
+        { kind: 'emitter', x: 0, y: 3, dir: 'E' },
+        { kind: 'high_barrier', x: 5, y: 3 },
+        { kind: 'detector', id: 'd', x: 9, y: 3, targetIntensity: 0.99 },
+      ],
+    };
+    const l2Res = solveBoard(l2Board, [
+      { kind: 'barrier_plate_v', x: 2, y: 3 },
+      { kind: 'phase_half_pi', x: 3, y: 3 },
+    ]);
+    const l2Tunnel = l2Res.segments.find((s) => s.kind === 'tunnel');
+    expect(l2Tunnel?.tick).toBe(2);
+    expect(l2Tunnel?.durationTicks).toBe(3);
+    expect(l2Res.detectors['d']?.hits[0]?.tick).toBe(freeArrivalTick);
+    expect(l2Res.truncatedByMaxTicks).toBe(false);
+
+    // L=2 (E2): energy_shifter at (1,3), plate at (2,3), empty (3,3),(4,3), high_barrier at (5,3) -> durationTicks = 3
+    const l2E2Res = solveBoard(l2Board, [
+      { kind: 'energy_shifter', x: 1, y: 3 },
+      { kind: 'barrier_plate_v', x: 2, y: 3 },
+    ]);
+    const l2E2Tunnel = l2E2Res.segments.find((s) => s.kind === 'tunnel');
+    expect(l2E2Tunnel?.tick).toBe(2);
+    expect(l2E2Tunnel?.durationTicks).toBe(3);
+    expect(l2E2Res.detectors['d']?.hits[0]?.tick).toBe(freeArrivalTick);
+    expect(l2E2Res.truncatedByMaxTicks).toBe(false);
+
+    // L=3 (E1): plate at (2,3), empty (3,3),(4,3),(5,3), high_barrier at (6,3) -> durationTicks = 4
+    const l3Board: BoardConfig = {
+      cells: [
+        { kind: 'emitter', x: 0, y: 3, dir: 'E' },
+        { kind: 'high_barrier', x: 6, y: 3 },
+        { kind: 'detector', id: 'd', x: 9, y: 3, targetIntensity: 0.99 },
+      ],
+    };
+    const l3Res = solveBoard(l3Board, [{ kind: 'barrier_plate_v', x: 2, y: 3 }]);
+    const l3Tunnel = l3Res.segments.find((s) => s.kind === 'tunnel');
+    expect(l3Tunnel?.tick).toBe(2);
+    expect(l3Tunnel?.durationTicks).toBe(4);
+    expect(l3Res.detectors['d']?.hits[0]?.tick).toBe(freeArrivalTick);
+    expect(l3Res.truncatedByMaxTicks).toBe(false);
+  });
+
+  it('flags truncatedByMaxTicks when a delayed resonant packet is still in flight beyond maxTicks', () => {
+    const board: BoardConfig = {
+      maxTicks: 4,
+      cells: [
+        { kind: 'emitter', x: 0, y: 3, dir: 'E' },
+        { kind: 'high_barrier', x: 6, y: 3 },
+        { kind: 'detector', id: 'd', x: 9, y: 3, targetIntensity: 0.99 },
+      ],
+    };
+    // Enters (2,3) at tick 2, L=3 arrives at (6,3) at tick 6 > maxTicks(4)
+    const res = solveBoard(board, [{ kind: 'barrier_plate_v', x: 2, y: 3 }]);
+    expect(res.truncatedByMaxTicks).toBe(true);
+    expect(res.detectors['d']?.receivedIntensity).toBe(0);
+  });
 });
